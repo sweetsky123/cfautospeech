@@ -13,7 +13,7 @@ pub enum Icon {
 
 pub fn toggle(ui: &mut egui::Ui, value: &mut bool, tooltip: &str) -> egui::Response {
     let (rect, mut response) = ui.allocate_exact_size(egui::vec2(36.0, 20.0), egui::Sense::click());
-    if response.clicked() {
+    if response.clicked() || keyboard_activated(ui, &response) {
         *value = !*value;
         response.mark_changed();
     }
@@ -33,16 +33,18 @@ pub fn toggle(ui: &mut egui::Ui, value: &mut bool, tooltip: &str) -> egui::Respo
         painter.rect_filled(track, egui::CornerRadius::same(2), fill);
         painter.circle_filled(egui::pos2(knob_x, track.center().y), 6.0, theme::BACKGROUND);
     }
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, *value, tooltip));
     response.on_hover_text(tooltip)
 }
 
-pub fn accent_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
+pub fn accent_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
     let sense = if enabled {
         egui::Sense::click()
     } else {
         egui::Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 24.0), sense);
+    let activated = enabled && (response.clicked() || keyboard_activated(ui, &response));
     if ui.is_rect_visible(rect) {
         let fill = if !enabled {
             theme::SURFACE
@@ -71,7 +73,38 @@ pub fn accent_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Resp
             text_color,
         );
     }
-    response
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
+    activated
+}
+
+pub fn danger_button(ui: &mut egui::Ui, text: &str) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(48.0, 24.0), egui::Sense::click());
+    let activated = response.clicked() || keyboard_activated(ui, &response);
+    if ui.is_rect_visible(rect) {
+        let fill = if response.is_pointer_button_down_on() {
+            theme::ACCENT_PRESSED
+        } else {
+            theme::DANGER
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, egui::CornerRadius::same(2), fill);
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            text,
+            egui::FontId::proportional(13.0),
+            theme::BACKGROUND,
+        );
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
+    activated
+}
+
+pub fn keyboard_activated(ui: &egui::Ui, response: &egui::Response) -> bool {
+    response.has_focus()
+        && ui.input(|input| {
+            input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space)
+        })
 }
 
 pub fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: egui::Color32) {

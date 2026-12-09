@@ -1,8 +1,9 @@
-//! 中间消息列表。列宽固定，行高 32。
+//! 中间消息列表。列宽固定，行高 32，支持拖拽排序与右键菜单。
 
 use eframe::egui;
 
 use crate::app::App;
+use crate::model::Workspace;
 use crate::theme;
 use crate::ui::widgets;
 use crate::ui::widgets::Icon;
@@ -16,6 +17,20 @@ const COL_OPS: f32 = 84.0;
 
 const ACTIONS: [Icon; 3] = [Icon::Edit, Icon::Copy, Icon::Delete];
 const ACTION_TOOLTIPS: [&str; 3] = ["编辑", "复制", "删除"];
+
+#[derive(Clone, Copy)]
+struct MessageDrag(usize);
+
+enum MessageAction {
+    Toggle(usize),
+    Edit(usize),
+    Duplicate(usize),
+    RequestDelete(usize),
+    MoveUp(usize),
+    MoveDown(usize),
+    OpenNew,
+    Drop { from: usize, to: usize },
+}
 
 struct Columns {
     status: egui::Rect,
@@ -53,30 +68,31 @@ fn columns(rect: egui::Rect) -> Columns {
 }
 
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
+    let mut actions = Vec::new();
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE.fill(theme::BACKGROUND))
         .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+            let footer_height = 32.0;
+            let list_height = (ui.available_height() - footer_height).max(0.0);
+            let workspace = app.workspace();
             egui::ScrollArea::vertical()
+                .max_height(list_height)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
                     header(ui);
-                    let row_count = app.workspace().messages.len();
-                    for index in 0..row_count {
-                        row(ui, app, index);
+                    if workspace.messages.is_empty() {
+                        empty_state(ui);
                     }
-                    if row_count == 0 {
-                        ui.add_space(16.0);
-                        ui.vertical_centered(|ui| {
-                            ui.label(
-                                egui::RichText::new("当前工作区没有消息")
-                                    .size(theme::FONT_SMALL)
-                                    .color(theme::TEXT_DISABLED),
-                            );
-                        });
+                    for (index, _message) in workspace.messages.iter().enumerate() {
+                        row(ui, workspace, index, &mut actions);
                     }
+                    tail_drop_zone(ui, workspace.messages.len(), &mut actions);
                 });
+            footer(ui, &mut actions);
         });
+    apply_actions(app, actions);
 }
 
 fn header(ui: &mut egui::Ui) {
@@ -127,19 +143,19 @@ fn header(ui: &mut egui::Ui) {
     );
 }
 
-fn row(ui: &mut egui::Ui, app: &mut App, index: usize) {
+fn row(ui: &mut egui::Ui, workspace: &Workspace, index: usize, actions: &mut Vec<MessageAction>) {
     let width = ui.available_width();
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::hover());
+        ui.allocate_exact_size(egui::vec2(width, ROW_HEIGHT), egui::Sense::click_and_drag());
     if !ui.is_rect_visible(rect) {
         return;
     }
     let columns = columns(rect);
-    let workspace_index = app.active_workspace;
-    let (enabled, text, sent_count) = {
-        let message = &app.workspaces[workspace_index].messages[index];
-        (message.enabled, message.text.clone(), message.sent_count)
-    };
+    let message = &workspace.messages[index];
+    let enabled = message.enabled;
+    let sent_count = message.sent_count;
+    let text = message.text.clone();
+    let row_count = workspace.messages.len();
     let text_color = if enabled {
         theme::TEXT_PRIMARY
     } else {
@@ -152,12 +168,16 @@ fn row(ui: &mut egui::Ui, app: &mut App, index: usize) {
         ui.scope_id().with(("message_dot", index)),
         egui::Sense::click(),
     );
-    let toggle = dot_response.clicked();
-    dot_response.on_hover_text(if enabled {
+    let dot_tip = if enabled {
         "点击禁用该条"
     } else {
         "点击启用该条"
-    });
+    };
+    if dot_response.clicked() || widgets::keyboard_activated(ui, &dot_response) {
+        actions.push(MessageAction::Toggle(index));
+    }
+    dot_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, dot_tip));
+    dot_response.on_hover_text(dot_tip);
 
     let mut action_rects = [egui::Rect::NOTHING; 3];
     let mut action_hover = [false; 3];
@@ -174,6 +194,16 @@ fn row(ui: &mut egui::Ui, app: &mut App, index: usize) {
             egui::Sense::click(),
         );
         action_hover[slot] = action_response.hovered();
+        if action_response.clicked() || widgets::keyboard_activated(ui, &action_response) {
+            actions.push(match slot {
+                0 => MessageAction::Edit(index),
+                1 => MessageAction::Duplicate(index),
+                _ => MessageAction::RequestDelete(index),
+            });
+        }
+        action_response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::Role::Button, true, ACTION_TOOLTIPS[slot])
+        });
         action_response.on_hover_text(ACTION_TOOLTIPS[slot]);
     }
 
@@ -184,8 +214,83 @@ fn row(ui: &mut egui::Ui, app: &mut App, index: usize) {
     );
     content_response.on_hover_text(&text);
 
+    if response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+        actions.push(MessageAction::Edit(index));
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::ListItem, true, format!("消息 {}", index + 1))
+    });
+
+    let press_in_ops = ui
+        .ctx()
+        .input(|input| input.pointer.press_origin())
+        .map(|position| columns.ops.contains(position))
+        .unwrap_or(false);
+    if !press_in_ops {
+        response.dnd_set_drag_payload(MessageDrag(index));
+    }
+    let insertion = response.dnd_hover_payload::<MessageDrag>().map(|_| {
+        let above = ui.ctx().input(|input| {
+            input
+                .pointer
+                .hover_pos()
+                .map(|position| position.y < rect.center().y)
+                .unwrap_or(false)
+        });
+        if above { index } else { index + 1 }
+    });
+    if let Some(payload) = response.dnd_release_payload::<MessageDrag>() {
+        if let Some(to) = insertion {
+            actions.push(MessageAction::Drop {
+                from: payload.0,
+                to,
+            });
+        }
+    }
+
+    response.context_menu(|ui| {
+        ui.set_min_width(96.0);
+        if ui.button("编辑文本").clicked() {
+            actions.push(MessageAction::Edit(index));
+            ui.close();
+        }
+        let toggle_label = if enabled {
+            "禁用该条"
+        } else {
+            "启用该条"
+        };
+        if ui.button(toggle_label).clicked() {
+            actions.push(MessageAction::Toggle(index));
+            ui.close();
+        }
+        if ui.button("复制条目").clicked() {
+            actions.push(MessageAction::Duplicate(index));
+            ui.close();
+        }
+        if ui
+            .add_enabled(index > 0, egui::Button::new("上移"))
+            .clicked()
+        {
+            actions.push(MessageAction::MoveUp(index));
+            ui.close();
+        }
+        if ui
+            .add_enabled(index + 1 < row_count, egui::Button::new("下移"))
+            .clicked()
+        {
+            actions.push(MessageAction::MoveDown(index));
+            ui.close();
+        }
+        if ui.button("删除").clicked() {
+            actions.push(MessageAction::RequestDelete(index));
+            ui.close();
+        }
+    });
+
     let painter = ui.painter();
-    if response.hovered() {
+    if response.dragged() {
+        painter.rect_filled(rect, egui::CornerRadius::ZERO, theme::SELECTED_ROW);
+    } else if response.hovered() {
         painter.rect_filled(rect, egui::CornerRadius::ZERO, theme::ROW_HOVER);
     }
     painter.line_segment(
@@ -252,7 +357,102 @@ fn row(ui: &mut egui::Ui, app: &mut App, index: usize) {
         widgets::paint_icon(painter, action_rects[slot], ACTIONS[slot], color);
     }
 
-    if toggle {
-        app.toggle_message(index);
+    if let Some(insert) = insertion {
+        let y = if insert == index {
+            rect.top()
+        } else {
+            rect.bottom()
+        };
+        painter.line_segment(
+            [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+            egui::Stroke::new(2.0, theme::ACCENT),
+        );
+    }
+}
+
+fn tail_drop_zone(ui: &mut egui::Ui, len: usize, actions: &mut Vec<MessageAction>) {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), ROW_HEIGHT),
+        egui::Sense::hover(),
+    );
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    if response.dnd_hover_payload::<MessageDrag>().is_some() {
+        ui.painter().line_segment(
+            [rect.left_top(), rect.right_top()],
+            egui::Stroke::new(2.0, theme::ACCENT),
+        );
+    }
+    if let Some(payload) = response.dnd_release_payload::<MessageDrag>() {
+        actions.push(MessageAction::Drop {
+            from: payload.0,
+            to: len,
+        });
+    }
+}
+
+fn empty_state(ui: &mut egui::Ui) {
+    ui.add_space(16.0);
+    ui.vertical_centered(|ui| {
+        ui.label(
+            egui::RichText::new("当前工作区没有消息")
+                .size(theme::FONT_SMALL)
+                .color(theme::TEXT_DISABLED),
+        );
+    });
+    ui.add_space(8.0);
+}
+
+fn footer(ui: &mut egui::Ui, actions: &mut Vec<MessageAction>) {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        painter.line_segment(
+            [rect.left_top(), rect.right_top()],
+            egui::Stroke::new(1.0, theme::BORDER_STRONG),
+        );
+        if response.hovered() {
+            painter.rect_filled(rect, egui::CornerRadius::ZERO, theme::ROW_HOVER);
+        }
+        painter.text(
+            egui::pos2(rect.left() + 12.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            "+ 新建消息",
+            egui::FontId::proportional(theme::FONT_BODY),
+            if response.hovered() {
+                theme::TEXT_PRIMARY
+            } else {
+                theme::TEXT_SECONDARY
+            },
+        );
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "新建消息"));
+    if response.clicked() || widgets::keyboard_activated(ui, &response) {
+        actions.push(MessageAction::OpenNew);
+    }
+}
+
+fn apply_actions(app: &mut App, actions: Vec<MessageAction>) {
+    for action in actions {
+        match action {
+            MessageAction::Toggle(index) => app.toggle_message(index),
+            MessageAction::Edit(index) => app.open_edit_message(index),
+            MessageAction::Duplicate(index) => app.duplicate_message(index),
+            MessageAction::RequestDelete(index) => app.request_delete_message(index),
+            MessageAction::MoveUp(index) => {
+                if index > 0 {
+                    app.move_message(index, index - 1);
+                }
+            }
+            MessageAction::MoveDown(index) => {
+                if index + 1 < app.workspace().messages.len() {
+                    app.move_message(index, index + 2);
+                }
+            }
+            MessageAction::OpenNew => app.open_new_message(),
+            MessageAction::Drop { from, to } => app.move_message(from, to),
+        }
     }
 }

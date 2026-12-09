@@ -15,6 +15,21 @@ use crate::ui;
 const SAVE_THROTTLE: Duration = Duration::from_millis(300);
 const LOCK_TOUCH_INTERVAL: Duration = Duration::from_secs(5);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextTarget {
+    NewWorkspace,
+    RenameWorkspace { index: usize },
+    NewMessage,
+    EditMessage { index: usize },
+}
+
+#[derive(Clone, Debug)]
+pub enum Dialog {
+    Text { target: TextTarget, value: String },
+    ConfirmDeleteWorkspace { index: usize },
+    ConfirmDeleteMessage { index: usize },
+}
+
 pub struct App {
     pub workspaces: Vec<Workspace>,
     pub active_workspace: usize,
@@ -25,6 +40,7 @@ pub struct App {
     pub round: u32,
     pub hint: Option<String>,
     pub save_error: Option<String>,
+    pub dialog: Option<Dialog>,
     window: WindowConfig,
     store: ConfigStore,
     dirty: bool,
@@ -53,6 +69,7 @@ impl App {
             round: 0,
             hint: loaded.hint,
             save_error: None,
+            dialog: None,
             window: runtime.window,
             store,
             dirty: loaded.needs_save,
@@ -99,12 +116,6 @@ impl App {
         self.dirty = true;
     }
 
-    pub fn touch_active_workspace(&mut self) {
-        let now = clock::now_rfc3339();
-        self.workspace_mut().updated_at = now;
-        self.dirty = true;
-    }
-
     pub fn start_sending(&mut self) {
         if !self.master_enabled || self.run_state == RunState::Running {
             return;
@@ -136,10 +147,18 @@ impl App {
         self.dirty = true;
     }
 
-    pub fn add_workspace(&mut self) {
-        let name = format!("工作区 {}", self.workspaces.len() + 1);
+    pub fn add_workspace_with_name(&mut self, name: String) {
         self.workspaces.push(model::new_workspace(name));
         self.active_workspace = self.workspaces.len() - 1;
+        self.dirty = true;
+    }
+
+    pub fn rename_workspace(&mut self, index: usize, name: String) {
+        let Some(workspace) = self.workspaces.get_mut(index) else {
+            return;
+        };
+        workspace.name = name;
+        workspace.updated_at = clock::now_rfc3339();
         self.dirty = true;
     }
 
@@ -258,6 +277,58 @@ impl App {
         self.dirty = true;
     }
 
+    pub fn update_message_text(&mut self, index: usize, text: String) {
+        let workspace = self.workspace_mut();
+        let Some(message) = workspace.messages.get_mut(index) else {
+            return;
+        };
+        message.text = model::truncate_text(text);
+        workspace.updated_at = clock::now_rfc3339();
+        self.dirty = true;
+    }
+
+    pub fn open_new_workspace(&mut self) {
+        self.dialog = Some(Dialog::Text {
+            target: TextTarget::NewWorkspace,
+            value: String::new(),
+        });
+    }
+
+    pub fn open_rename_workspace(&mut self, index: usize) {
+        let Some(workspace) = self.workspaces.get(index) else {
+            return;
+        };
+        self.dialog = Some(Dialog::Text {
+            target: TextTarget::RenameWorkspace { index },
+            value: workspace.name.clone(),
+        });
+    }
+
+    pub fn open_new_message(&mut self) {
+        self.dialog = Some(Dialog::Text {
+            target: TextTarget::NewMessage,
+            value: String::new(),
+        });
+    }
+
+    pub fn open_edit_message(&mut self, index: usize) {
+        let Some(message) = self.workspace().messages.get(index) else {
+            return;
+        };
+        self.dialog = Some(Dialog::Text {
+            target: TextTarget::EditMessage { index },
+            value: message.text.clone(),
+        });
+    }
+
+    pub fn request_delete_message(&mut self, index: usize) {
+        self.dialog = Some(Dialog::ConfirmDeleteMessage { index });
+    }
+
+    pub fn request_delete_workspace(&mut self, index: usize) {
+        self.dialog = Some(Dialog::ConfirmDeleteWorkspace { index });
+    }
+
     pub fn to_config(&self) -> ConfigFile {
         ConfigFile {
             version: config::CONFIG_VERSION,
@@ -349,6 +420,7 @@ impl eframe::App for App {
         ui::sidebar::show(ui, self);
         ui::detail_panel::show(ui, self);
         ui::message_list::show(ui, self);
+        ui::dialogs::show(ui.ctx(), self);
         self.autosave(ui.ctx());
     }
 

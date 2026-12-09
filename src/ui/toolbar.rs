@@ -45,7 +45,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
 
                 ui.add_space(12.0);
                 let can_start = app.master_enabled && app.run_state != RunState::Running;
-                if widgets::accent_button(ui, "启动", can_start).clicked() {
+                if widgets::accent_button(ui, "启动", can_start) {
                     app.start_sending();
                 }
                 if ui
