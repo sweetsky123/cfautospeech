@@ -160,7 +160,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: 
 }
 
 // rect_stroke 在 0.38 需要额外参数，这里用四条边线，行为稳定。
-fn stroke_rect(painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stroke) {
+pub fn stroke_rect(painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stroke) {
     painter.line_segment([rect.left_top(), rect.right_top()], stroke);
     painter.line_segment([rect.right_top(), rect.right_bottom()], stroke);
     painter.line_segment([rect.right_bottom(), rect.left_bottom()], stroke);

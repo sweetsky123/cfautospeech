@@ -10,7 +10,7 @@ use crate::ui::widgets::Icon;
 
 const ROW_HEIGHT: f32 = 32.0;
 const HEADER_HEIGHT: f32 = 28.0;
-const COL_STATUS: f32 = 28.0;
+const COL_STATUS: f32 = 46.0;
 const COL_INDEX: f32 = 36.0;
 const COL_SENT: f32 = 64.0;
 const COL_OPS: f32 = 84.0;
@@ -162,9 +162,9 @@ fn row(ui: &mut egui::Ui, workspace: &Workspace, index: usize, actions: &mut Vec
         theme::TEXT_DISABLED
     };
 
-    let dot = egui::pos2(columns.status.center().x, rect.center().y);
+    let tag_rect = egui::Rect::from_center_size(columns.status.center(), egui::vec2(40.0, 20.0));
     let dot_response = ui.interact(
-        egui::Rect::from_center_size(dot, egui::vec2(20.0, 20.0)),
+        tag_rect,
         ui.scope_id().with(("message_dot", index)),
         egui::Sense::click(),
     );
@@ -177,7 +177,10 @@ fn row(ui: &mut egui::Ui, workspace: &Workspace, index: usize, actions: &mut Vec
         actions.push(MessageAction::Toggle(index));
     }
     dot_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, dot_tip));
-    dot_response.on_hover_text(dot_tip);
+    let tag_hovered = dot_response.hovered();
+    dot_response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(dot_tip);
 
     let mut action_rects = [egui::Rect::NOTHING; 3];
     let mut action_hover = [false; 3];
@@ -221,12 +224,12 @@ fn row(ui: &mut egui::Ui, workspace: &Workspace, index: usize, actions: &mut Vec
         egui::WidgetInfo::labeled(egui::Role::ListItem, true, format!("消息 {}", index + 1))
     });
 
-    let press_in_ops = ui
+    let press_in_controls = ui
         .ctx()
         .input(|input| input.pointer.press_origin())
-        .map(|position| columns.ops.contains(position))
+        .map(|position| columns.ops.contains(position) || columns.status.contains(position))
         .unwrap_or(false);
-    if !press_in_ops {
+    if !press_in_controls {
         response.dnd_set_drag_payload(MessageDrag(index));
     }
     let insertion = response.dnd_hover_payload::<MessageDrag>().map(|_| {
@@ -297,14 +300,23 @@ fn row(ui: &mut egui::Ui, workspace: &Workspace, index: usize, actions: &mut Vec
         [rect.left_bottom(), rect.right_bottom()],
         egui::Stroke::new(1.0, theme::BORDER),
     );
-    painter.circle_filled(
-        dot,
-        3.5,
-        if enabled {
-            theme::SUCCESS
-        } else {
-            theme::DANGER
-        },
+    let (tag_bg, tag_fg) = if enabled {
+        (theme::SUCCESS_BG, theme::SUCCESS)
+    } else {
+        (theme::DANGER_BG, theme::DANGER)
+    };
+    painter.rect_filled(tag_rect, egui::CornerRadius::same(2), tag_bg);
+    widgets::stroke_rect(
+        painter,
+        tag_rect,
+        egui::Stroke::new(if tag_hovered { 1.5 } else { 1.0 }, tag_fg),
+    );
+    painter.text(
+        tag_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        if enabled { "启用" } else { "禁用" },
+        egui::FontId::proportional(11.0),
+        tag_fg,
     );
     painter.text(
         columns.index.center(),
