@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "active_workspace_id": "11111111-1111-4111-8111-111111111111",
+  "hotkey": "Ctrl+Alt+S",
+  "master_enabled": true,
+  "window": {
+    "width": 1280.0,
+    "height": 800.0,
+    "x": null,
+    "y": null,
+    "maximized": false
+  },
+  "cursor": {
+    "saved_position": {
+      "x": 0,
+      "y": 0
+    },
+    "has_saved_position": false,
+    "capture_on_start": false,
+    "use_saved_position": false,
+    "click_delay_ms": 100,
+    "post_enter_click_mode": "none"
+  },
+  "workspaces": [
+    {
+      "id": "11111111-1111-4111-8111-111111111111",
+      "name": "默认工作区",
+      "created_at": "2026-01-01T00:00:00Z",
+      "updated_at": "2026-01-01T00:00:00Z",
+      "settings": {
+        "send_mode": "sequential",
+        "loop_continuously": true,
+        "interval_ms": 1200,
+        "enter_delay_ms": 80
+      },
+      "messages": [
+        {
+          "id": "22222222-2222-4222-8222-222222222222",
+          "text": "示例消息一",
+          "enabled": true,
+          "sent_count": 0,
+          "last_sent_at": null
+        },
+        {
+          "id": "33333333-3333-4333-8333-333333333333",
+          "text": "示例消息二",
+          "enabled": false,
+          "sent_count": 0,
+          "last_sent_at": null
+        }
+      ]
+    }
+  ]
+}
