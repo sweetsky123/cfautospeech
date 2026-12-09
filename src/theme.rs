@@ -1,28 +1,28 @@
-//! 深色主题。颜色与字号只在这里定义，界面代码不写死数值。
+//! 深色主题。低亮度莫奈配色，颜色与字号只在这里定义。
 
 use eframe::egui;
 use eframe::egui::Color32;
 
 use crate::model::RunState;
 
-pub const BACKGROUND: Color32 = Color32::from_rgb(0x10, 0x14, 0x18);
-pub const SURFACE: Color32 = Color32::from_rgb(0x16, 0x1B, 0x21);
-pub const SURFACE_HOVER: Color32 = Color32::from_rgb(0x1D, 0x24, 0x2C);
-pub const BORDER: Color32 = Color32::from_rgb(0x2A, 0x31, 0x3A);
-pub const BORDER_STRONG: Color32 = Color32::from_rgb(0x3A, 0x43, 0x4E);
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xE6, 0xED, 0xF3);
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0x9B, 0xA7, 0xB4);
-pub const TEXT_DISABLED: Color32 = Color32::from_rgb(0x6B, 0x76, 0x83);
-pub const ACCENT: Color32 = Color32::from_rgb(0xE8, 0xB3, 0x39);
-pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0xF5, 0xC3, 0x49);
-pub const ACCENT_PRESSED: Color32 = Color32::from_rgb(0xC9, 0x9A, 0x2C);
-pub const SUCCESS: Color32 = Color32::from_rgb(0x2E, 0xA0, 0x43);
-pub const SUCCESS_BG: Color32 = Color32::from_rgb(0x15, 0x2B, 0x1C);
-pub const DANGER: Color32 = Color32::from_rgb(0xF8, 0x51, 0x49);
-pub const DANGER_BG: Color32 = Color32::from_rgb(0x33, 0x1D, 0x1D);
-pub const INFO: Color32 = Color32::from_rgb(0x58, 0xA6, 0xFF);
-pub const SELECTED_ROW: Color32 = Color32::from_rgb(0x20, 0x27, 0x2F);
-pub const ROW_HOVER: Color32 = Color32::from_rgb(0x1A, 0x21, 0x2A);
+pub const BACKGROUND: Color32 = Color32::from_rgb(0x0D, 0x13, 0x19);
+pub const SURFACE: Color32 = Color32::from_rgb(0x13, 0x1D, 0x25);
+pub const SURFACE_HOVER: Color32 = Color32::from_rgb(0x1B, 0x28, 0x31);
+pub const BORDER: Color32 = Color32::from_rgb(0x25, 0x34, 0x41);
+pub const BORDER_STRONG: Color32 = Color32::from_rgb(0x35, 0x49, 0x58);
+pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0xDF, 0xE8, 0xE6);
+pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(0x97, 0xA9, 0xAC);
+pub const TEXT_DISABLED: Color32 = Color32::from_rgb(0x64, 0x75, 0x7A);
+pub const ACCENT: Color32 = Color32::from_rgb(0xD2, 0xA2, 0x4C);
+pub const ACCENT_HOVER: Color32 = Color32::from_rgb(0xE2, 0xB4, 0x5F);
+pub const ACCENT_PRESSED: Color32 = Color32::from_rgb(0xB4, 0x86, 0x3A);
+pub const SUCCESS: Color32 = Color32::from_rgb(0x6F, 0xA9, 0x8A);
+pub const SUCCESS_BG: Color32 = Color32::from_rgb(0x14, 0x26, 0x1D);
+pub const DANGER: Color32 = Color32::from_rgb(0xC9, 0x7B, 0x72);
+pub const DANGER_BG: Color32 = Color32::from_rgb(0x2A, 0x19, 0x17);
+pub const INFO: Color32 = Color32::from_rgb(0x86, 0xA8, 0xC4);
+pub const SELECTED_ROW: Color32 = Color32::from_rgb(0x1E, 0x2B, 0x36);
+pub const ROW_HOVER: Color32 = Color32::from_rgb(0x17, 0x22, 0x2B);
 
 pub const FONT_BODY: f32 = 13.0;
 pub const FONT_SMALL: f32 = 12.0;
