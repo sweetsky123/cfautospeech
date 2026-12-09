@@ -43,7 +43,7 @@ pub fn show(ui: &mut egui::Ui, app: &App) {
                 );
                 separator(ui);
                 let next = app
-                    .next_message_number()
+                    .displayed_next_number()
                     .map(|number| number.to_string())
                     .unwrap_or_else(|| "—".to_owned());
                 field(ui, "下一条", next, true, theme::TEXT_SECONDARY);

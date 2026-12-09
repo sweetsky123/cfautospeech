@@ -5,8 +5,10 @@
 mod app;
 mod clock;
 mod config;
+mod hotkey;
 mod logging;
 mod model;
+mod sender;
 mod single_instance;
 mod theme;
 mod ui;

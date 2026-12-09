@@ -121,11 +121,28 @@ fn global_section(ui: &mut egui::Ui, app: &mut App) {
 
     ui.horizontal(|ui| {
         label(ui, "全局快捷键");
-        let _ = ui.add(
-            egui::Button::new(egui::RichText::new(&app.hotkey_text).monospace().size(12.0))
-                .min_size(egui::vec2(110.0, 22.0)),
-        );
+        let text = if app.recording_hotkey {
+            "按下组合键".to_owned()
+        } else {
+            app.hotkey_text.clone()
+        };
+        if ui
+            .add(
+                egui::Button::new(egui::RichText::new(text).monospace().size(12.0))
+                    .min_size(egui::vec2(110.0, 22.0)),
+            )
+            .clicked()
+        {
+            app.toggle_hotkey_recording();
+        }
     });
+    if app.recording_hotkey {
+        ui.label(
+            egui::RichText::new("按 Esc 取消，需包含 Ctrl、Alt 或 Shift")
+                .size(11.0)
+                .color(theme::TEXT_DISABLED),
+        );
+    }
     ui.add_space(6.0);
 
     changed |= ui

@@ -1,0 +1,459 @@
+//! 发送线程。键盘鼠标模拟在后台执行，列表与选项通过共享快照读取。
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use eframe::egui;
+use enigo::{Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
+use uuid::Uuid;
+
+use crate::model::{Position, PostEnterClickMode, SendMode};
+
+#[derive(Clone, Debug)]
+pub struct MessageInput {
+    pub id: Uuid,
+    pub text: String,
+    pub enabled: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SettingsInput {
+    pub send_mode: SendMode,
+    pub loop_continuously: bool,
+    pub interval_ms: u32,
+    pub enter_delay_ms: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CursorInput {
+    pub saved_position: Option<Position>,
+    pub use_saved_position: bool,
+    pub click_delay_ms: u32,
+    pub post_enter_click_mode: PostEnterClickMode,
+}
+
+#[derive(Clone, Debug)]
+pub struct SenderInput {
+    pub workspace_id: Uuid,
+    pub messages: Vec<MessageInput>,
+    pub settings: SettingsInput,
+    pub cursor: CursorInput,
+    pub master_enabled: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum FinishReason {
+    Stopped,
+    Completed,
+    CornerStop,
+    Error,
+}
+
+pub enum SenderEvent {
+    Sent {
+        workspace_id: Uuid,
+        message_id: Uuid,
+        next_number: Option<usize>,
+    },
+    RoundCompleted,
+    Next(Option<usize>),
+    Finished {
+        reason: FinishReason,
+        message: Option<String>,
+    },
+}
+
+pub struct SenderHandle {
+    pub stop: Arc<AtomicBool>,
+    pub events: Receiver<SenderEvent>,
+    pub join: JoinHandle<()>,
+}
+
+pub fn spawn(shared: Arc<Mutex<SenderInput>>, ctx: egui::Context) -> std::io::Result<SenderHandle> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let (events, receiver) = mpsc::channel();
+    let thread_stop = Arc::clone(&stop);
+    let join = std::thread::Builder::new()
+        .name("sender".to_owned())
+        .spawn(move || run(shared, events, thread_stop, ctx))?;
+    Ok(SenderHandle {
+        stop,
+        events: receiver,
+        join,
+    })
+}
+
+fn run(
+    shared: Arc<Mutex<SenderInput>>,
+    events: Sender<SenderEvent>,
+    stop: Arc<AtomicBool>,
+    ctx: egui::Context,
+) {
+    let enigo = match Enigo::new(&Settings::default()) {
+        Ok(enigo) => enigo,
+        Err(error) => {
+            tracing::error!(error = %error, "enigo_init_failed");
+            let _ = events.send(SenderEvent::Finished {
+                reason: FinishReason::Error,
+                message: Some("输入模块初始化失败".to_owned()),
+            });
+            ctx.request_repaint();
+            return;
+        }
+    };
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0x9E37_79B9_7F4A_7C15);
+    let mut runner = Runner {
+        enigo,
+        shared,
+        stop,
+        events,
+        ctx,
+        rng: Rng(seed | 1),
+    };
+    let mode = runner.input().settings.send_mode;
+    let result = match mode {
+        SendMode::Sequential => runner.sequential(),
+        SendMode::Random => runner.random(),
+    };
+    let (reason, message) = match result {
+        Ok(reason) => (reason, None),
+        Err(message) => {
+            tracing::error!(message = %message, "sender_stopped_with_error");
+            (FinishReason::Error, Some(message))
+        }
+    };
+    let _ = runner
+        .events
+        .send(SenderEvent::Finished { reason, message });
+    runner.ctx.request_repaint();
+}
+
+struct Runner {
+    enigo: Enigo,
+    shared: Arc<Mutex<SenderInput>>,
+    stop: Arc<AtomicBool>,
+    events: Sender<SenderEvent>,
+    ctx: egui::Context,
+    rng: Rng,
+}
+
+#[derive(Clone, Copy)]
+enum WaitOutcome {
+    Elapsed,
+    Stopped,
+    Corner,
+}
+
+enum SendOutcome {
+    Sent,
+    Stopped,
+    Corner,
+}
+
+impl Runner {
+    fn input(&self) -> SenderInput {
+        match self.shared.lock() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
+    fn emit(&self, event: SenderEvent) {
+        let _ = self.events.send(event);
+        self.ctx.request_repaint();
+    }
+
+    fn wait(&self, duration: Duration) -> WaitOutcome {
+        let deadline = Instant::now() + duration;
+        loop {
+            if self.stopped() {
+                return WaitOutcome::Stopped;
+            }
+            if self.cursor_at_corner() {
+                return WaitOutcome::Corner;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return WaitOutcome::Elapsed;
+            }
+            std::thread::sleep((deadline - now).min(Duration::from_millis(25)));
+        }
+    }
+
+    fn cursor_at_corner(&self) -> bool {
+        matches!(self.enigo.location(), Ok((x, y)) if x <= 4 && y <= 4)
+    }
+
+    fn sequential(&mut self) -> Result<FinishReason, String> {
+        let mut last_id: Option<Uuid> = None;
+        let mut last_index = 0usize;
+        loop {
+            if self.stopped() {
+                return Ok(FinishReason::Stopped);
+            }
+            let input = self.input();
+            if !input.master_enabled {
+                return Ok(FinishReason::Stopped);
+            }
+            if !input.messages.iter().any(|message| message.enabled) {
+                return Err("无已启用的消息".to_owned());
+            }
+            let start = match last_id {
+                Some(id) => match input.messages.iter().position(|message| message.id == id) {
+                    Some(index) => index + 1,
+                    None => last_index.min(input.messages.len()),
+                },
+                None => 0,
+            };
+            let next = (start..input.messages.len()).find(|&index| input.messages[index].enabled);
+            let index = match next {
+                Some(index) => index,
+                None => {
+                    self.emit(SenderEvent::RoundCompleted);
+                    if !input.settings.loop_continuously {
+                        return Ok(FinishReason::Completed);
+                    }
+                    match input.messages.iter().position(|message| message.enabled) {
+                        Some(index) => index,
+                        None => return Ok(FinishReason::Completed),
+                    }
+                }
+            };
+            let message = &input.messages[index];
+            let message_id = message.id;
+            let text = message.text.clone();
+            match self.send_one(&text, &input.cursor, input.settings.enter_delay_ms)? {
+                SendOutcome::Sent => {}
+                SendOutcome::Stopped => return Ok(FinishReason::Stopped),
+                SendOutcome::Corner => return Ok(FinishReason::CornerStop),
+            }
+            last_id = Some(message_id);
+            last_index = index;
+            let next_number = next_number_after(&input, last_id, last_index);
+            self.emit(SenderEvent::Sent {
+                workspace_id: input.workspace_id,
+                message_id,
+                next_number,
+            });
+            self.emit(SenderEvent::Next(next_number));
+            match self.wait(Duration::from_millis(u64::from(input.settings.interval_ms))) {
+                WaitOutcome::Elapsed => {}
+                WaitOutcome::Stopped => return Ok(FinishReason::Stopped),
+                WaitOutcome::Corner => return Ok(FinishReason::CornerStop),
+            }
+        }
+    }
+
+    fn random(&mut self) -> Result<FinishReason, String> {
+        let mut previous_last: Option<Uuid> = None;
+        loop {
+            if self.stopped() {
+                return Ok(FinishReason::Stopped);
+            }
+            let input = self.input();
+            if !input.master_enabled {
+                return Ok(FinishReason::Stopped);
+            }
+            let mut order: Vec<Uuid> = input
+                .messages
+                .iter()
+                .filter(|message| message.enabled)
+                .map(|message| message.id)
+                .collect();
+            if order.is_empty() {
+                return Err("无已启用的消息".to_owned());
+            }
+            self.shuffle(&mut order);
+            if order.len() > 1 && Some(order[0]) == previous_last {
+                order.swap(0, 1);
+            }
+            let mut last_sent: Option<Uuid> = None;
+            for (position, id) in order.iter().enumerate() {
+                if self.stopped() {
+                    return Ok(FinishReason::Stopped);
+                }
+                let latest = self.input();
+                if !latest.master_enabled {
+                    return Ok(FinishReason::Stopped);
+                }
+                let Some(message) = latest
+                    .messages
+                    .iter()
+                    .find(|message| message.id == *id && message.enabled)
+                else {
+                    continue;
+                };
+                let text = message.text.clone();
+                match self.send_one(&text, &latest.cursor, latest.settings.enter_delay_ms)? {
+                    SendOutcome::Sent => {}
+                    SendOutcome::Stopped => return Ok(FinishReason::Stopped),
+                    SendOutcome::Corner => return Ok(FinishReason::CornerStop),
+                }
+                last_sent = Some(*id);
+                let next_number = order[position + 1..]
+                    .iter()
+                    .find_map(|next_id| {
+                        latest
+                            .messages
+                            .iter()
+                            .position(|message| message.id == *next_id && message.enabled)
+                    })
+                    .map(|index| index + 1);
+                self.emit(SenderEvent::Sent {
+                    workspace_id: latest.workspace_id,
+                    message_id: *id,
+                    next_number,
+                });
+                self.emit(SenderEvent::Next(next_number));
+                match self.wait(Duration::from_millis(u64::from(
+                    latest.settings.interval_ms,
+                ))) {
+                    WaitOutcome::Elapsed => {}
+                    WaitOutcome::Stopped => return Ok(FinishReason::Stopped),
+                    WaitOutcome::Corner => return Ok(FinishReason::CornerStop),
+                }
+            }
+            self.emit(SenderEvent::RoundCompleted);
+            previous_last = last_sent.or(previous_last);
+            if !self.input().settings.loop_continuously {
+                return Ok(FinishReason::Completed);
+            }
+        }
+    }
+
+    fn send_one(
+        &mut self,
+        text: &str,
+        cursor: &CursorInput,
+        enter_delay_ms: u32,
+    ) -> Result<SendOutcome, String> {
+        if cursor.use_saved_position {
+            if let Some(position) = cursor.saved_position {
+                self.move_to(position)?;
+                self.click()?;
+                match self.wait(Duration::from_millis(u64::from(cursor.click_delay_ms))) {
+                    WaitOutcome::Elapsed => {}
+                    WaitOutcome::Stopped => return Ok(SendOutcome::Stopped),
+                    WaitOutcome::Corner => return Ok(SendOutcome::Corner),
+                }
+            }
+        }
+        self.enigo.text(text).map_err(|error| {
+            tracing::error!(error = %error, "text_input_failed");
+            "键盘输入失败".to_owned()
+        })?;
+        match self.wait(Duration::from_millis(u64::from(enter_delay_ms))) {
+            WaitOutcome::Elapsed => {}
+            WaitOutcome::Stopped => return Ok(SendOutcome::Stopped),
+            WaitOutcome::Corner => return Ok(SendOutcome::Corner),
+        }
+        self.enigo
+            .key(Key::Return, Direction::Click)
+            .map_err(|error| {
+                tracing::error!(error = %error, "enter_key_failed");
+                "回车输入失败".to_owned()
+            })?;
+        match cursor.post_enter_click_mode {
+            PostEnterClickMode::None => {}
+            PostEnterClickMode::CurrentPosition => self.click()?,
+            PostEnterClickMode::SavedPosition => {
+                if let Some(position) = cursor.saved_position {
+                    self.move_to(position)?;
+                    self.click()?;
+                }
+            }
+        }
+        Ok(SendOutcome::Sent)
+    }
+
+    fn move_to(&mut self, target: Position) -> Result<(), String> {
+        let (current_x, current_y) = self.enigo.location().map_err(|error| {
+            tracing::error!(error = %error, "mouse_location_failed");
+            "读取光标位置失败".to_owned()
+        })?;
+        let delta_x = target.x - current_x;
+        let delta_y = target.y - current_y;
+        let steps = (delta_x.abs().max(delta_y.abs()) / 40).clamp(1, 16);
+        for step in 1..=steps {
+            let x = current_x + delta_x * step / steps;
+            let y = current_y + delta_y * step / steps;
+            self.enigo
+                .move_mouse(x, y, Coordinate::Abs)
+                .map_err(|error| {
+                    tracing::error!(error = %error, "mouse_move_failed");
+                    "鼠标移动失败".to_owned()
+                })?;
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        Ok(())
+    }
+
+    fn click(&mut self) -> Result<(), String> {
+        self.enigo
+            .button(Button::Left, Direction::Click)
+            .map_err(|error| {
+                tracing::error!(error = %error, "mouse_click_failed");
+                "鼠标点击失败".to_owned()
+            })
+    }
+
+    fn shuffle(&mut self, items: &mut [Uuid]) {
+        for index in (1..items.len()).rev() {
+            let swap_with = self.rng.below(index + 1);
+            items.swap(index, swap_with);
+        }
+    }
+}
+
+fn next_number_after(
+    input: &SenderInput,
+    last_id: Option<Uuid>,
+    last_index: usize,
+) -> Option<usize> {
+    let start = match last_id {
+        Some(id) => match input.messages.iter().position(|message| message.id == id) {
+            Some(index) => index + 1,
+            None => last_index.min(input.messages.len()),
+        },
+        None => 0,
+    };
+    if let Some(index) = (start..input.messages.len()).find(|&index| input.messages[index].enabled)
+    {
+        return Some(index + 1);
+    }
+    if !input.settings.loop_continuously {
+        return None;
+    }
+    input
+        .messages
+        .iter()
+        .position(|message| message.enabled)
+        .map(|index| index + 1)
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next_u64(&mut self) -> u64 {
+        let mut value = self.0;
+        value ^= value << 13;
+        value ^= value >> 7;
+        value ^= value << 17;
+        self.0 = value;
+        value
+    }
+
+    fn below(&mut self, upper: usize) -> usize {
+        (self.next_u64() % upper as u64) as usize
+    }
+}

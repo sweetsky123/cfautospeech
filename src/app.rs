@@ -1,19 +1,28 @@
-//! 应用状态、配置持久化与布局入口。
+//! 应用状态、发送器与配置持久化。
 
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::TryRecvError;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use enigo::{Enigo, Mouse, Settings as EnigoSettings};
+use global_hotkey::hotkey::HotKey;
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use uuid::Uuid;
 
 use crate::clock;
 use crate::config::{self, ConfigFile, ConfigStore, LoadedConfig, WindowConfig};
-use crate::model::{self, CursorConfig, RunState, Workspace};
+use crate::hotkey;
+use crate::model::{self, CursorConfig, Position, RunState, Workspace};
+use crate::sender::{self, FinishReason, SenderEvent, SenderHandle, SenderInput};
 use crate::single_instance::LockGuard;
 use crate::theme;
 use crate::ui;
 
 const SAVE_THROTTLE: Duration = Duration::from_millis(300);
 const LOCK_TOUCH_INTERVAL: Duration = Duration::from_secs(5);
+const HOTKEY_DEBOUNCE: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextTarget {
@@ -38,9 +47,19 @@ pub struct App {
     pub run_state: RunState,
     pub cursor: CursorConfig,
     pub round: u32,
+    pub next_number: Option<usize>,
     pub hint: Option<String>,
     pub save_error: Option<String>,
     pub dialog: Option<Dialog>,
+    pub recording_hotkey: bool,
+    shared: Arc<Mutex<SenderInput>>,
+    sender: Option<SenderHandle>,
+    ctx: egui::Context,
+    hotkey_manager: Option<GlobalHotKeyManager>,
+    hotkey_registered: Option<HotKey>,
+    hotkey_last: Instant,
+    input_rev: u64,
+    synced_rev: u64,
     window: WindowConfig,
     store: ConfigStore,
     dirty: bool,
@@ -58,6 +77,19 @@ impl App {
     ) -> Self {
         theme::apply(&cc.egui_ctx);
         let runtime = loaded.config.into_runtime();
+        let hotkey_setup = hotkey::setup(&runtime.hotkey);
+        let hint = loaded.hint.or(hotkey_setup.hint);
+        let shared = Arc::new(Mutex::new(build_sender_input(
+            &runtime.workspaces,
+            runtime.active_workspace,
+            &runtime.cursor,
+            runtime.master_enabled,
+        )));
+        let next_number = runtime.workspaces[runtime.active_workspace]
+            .messages
+            .iter()
+            .position(|message| message.enabled)
+            .map(|index| index + 1);
         tracing::info!("app_started");
         Self {
             workspaces: runtime.workspaces,
@@ -67,9 +99,19 @@ impl App {
             run_state: RunState::Idle,
             cursor: runtime.cursor,
             round: 0,
-            hint: loaded.hint,
+            next_number,
+            hint,
             save_error: None,
             dialog: None,
+            recording_hotkey: false,
+            shared,
+            sender: None,
+            ctx: cc.egui_ctx.clone(),
+            hotkey_manager: hotkey_setup.manager,
+            hotkey_registered: hotkey_setup.registered,
+            hotkey_last: Instant::now(),
+            input_rev: 0,
+            synced_rev: u64::MAX,
             window: runtime.window,
             store,
             dirty: loaded.needs_save,
@@ -104,6 +146,14 @@ impl App {
             .map(|index| index + 1)
     }
 
+    pub fn displayed_next_number(&self) -> Option<usize> {
+        if self.run_state == RunState::Running {
+            self.next_number
+        } else {
+            self.next_message_number()
+        }
+    }
+
     pub fn displayed_run_state(&self) -> RunState {
         if self.master_enabled {
             self.run_state
@@ -113,25 +163,64 @@ impl App {
     }
 
     pub fn mark_dirty(&mut self) {
+        self.input_rev = self.input_rev.wrapping_add(1);
         self.dirty = true;
     }
 
     pub fn start_sending(&mut self) {
-        if !self.master_enabled || self.run_state == RunState::Running {
+        if !self.master_enabled {
+            return;
+        }
+        if self.sender.is_some() || self.run_state == RunState::Running {
+            if self.sender.is_some() {
+                self.hint = Some("发送器正在停止".to_owned());
+            }
             return;
         }
         if self.enabled_message_count() == 0 {
             self.hint = Some("无已启用的消息".to_owned());
             return;
         }
-        self.run_state = RunState::Running;
-        self.round = 0;
-        self.hint = None;
+        let input = build_sender_input(
+            &self.workspaces,
+            self.active_workspace,
+            &self.cursor,
+            self.master_enabled,
+        );
+        match self.shared.lock() {
+            Ok(mut guard) => *guard = input,
+            Err(poisoned) => *poisoned.into_inner() = input,
+        }
+        self.synced_rev = self.input_rev;
+        match sender::spawn(self.shared.clone(), self.ctx.clone()) {
+            Ok(handle) => {
+                self.sender = Some(handle);
+                self.run_state = RunState::Running;
+                self.round = 0;
+                self.next_number = self.next_message_number();
+                self.hint = None;
+                tracing::info!(workspace = %self.workspace().id, "sender_started");
+            }
+            Err(error) => {
+                tracing::error!(error = %error, "sender_spawn_failed");
+                self.hint = Some("发送线程创建失败".to_owned());
+            }
+        }
     }
 
     pub fn stop_sending(&mut self) {
+        if let Some(handle) = &self.sender {
+            handle.stop.store(true, Ordering::SeqCst);
+        }
         if self.run_state == RunState::Running {
             self.run_state = RunState::Stopped;
+        }
+    }
+
+    pub fn toggle_hotkey_recording(&mut self) {
+        self.recording_hotkey = !self.recording_hotkey;
+        if self.recording_hotkey {
+            self.hint = None;
         }
     }
 
@@ -140,17 +229,21 @@ impl App {
             return;
         }
         if self.run_state == RunState::Running {
-            self.run_state = RunState::Stopped;
+            self.stop_sending();
             self.hint = Some("已切换工作区，发送已停止".to_owned());
         }
         self.active_workspace = index;
-        self.dirty = true;
+        self.mark_dirty();
     }
 
     pub fn add_workspace_with_name(&mut self, name: String) {
+        if self.run_state == RunState::Running {
+            self.stop_sending();
+            self.hint = Some("已切换工作区，发送已停止".to_owned());
+        }
         self.workspaces.push(model::new_workspace(name));
         self.active_workspace = self.workspaces.len() - 1;
-        self.dirty = true;
+        self.mark_dirty();
     }
 
     pub fn rename_workspace(&mut self, index: usize, name: String) {
@@ -159,7 +252,7 @@ impl App {
         };
         workspace.name = name;
         workspace.updated_at = clock::now_rfc3339();
-        self.dirty = true;
+        self.mark_dirty();
     }
 
     pub fn delete_workspace(&mut self, index: usize) {
@@ -179,17 +272,21 @@ impl App {
         } else if self.active_workspace >= self.workspaces.len() {
             self.active_workspace = self.workspaces.len() - 1;
         }
-        self.dirty = true;
+        self.mark_dirty();
     }
 
     pub fn duplicate_workspace(&mut self, index: usize) {
-        let Some(source) = self.workspaces.get(index) else {
+        if index >= self.workspaces.len() {
             return;
-        };
+        }
+        if self.run_state == RunState::Running {
+            self.stop_sending();
+            self.hint = Some("已切换工作区，发送已停止".to_owned());
+        }
         let now = clock::now_rfc3339();
-        let mut copy = source.clone();
+        let mut copy = self.workspaces[index].clone();
         copy.id = Uuid::new_v4();
-        copy.name = format!("{} 副本", source.name);
+        copy.name = format!("{} 副本", self.workspaces[index].name);
         copy.created_at = now.clone();
         copy.updated_at = now;
         for message in &mut copy.messages {
@@ -199,7 +296,7 @@ impl App {
         }
         self.workspaces.insert(index + 1, copy);
         self.active_workspace = index + 1;
-        self.dirty = true;
+        self.mark_dirty();
     }
 
     // to 是插入位置，范围 0..=len。
@@ -218,7 +315,7 @@ impl App {
         } else if insert_at <= self.active_workspace && self.active_workspace < from {
             self.active_workspace += 1;
         }
-        self.dirty = true;
+        self.mark_dirty();
     }
 
     pub fn add_message(&mut self, text: String) {
@@ -226,7 +323,7 @@ impl App {
         let workspace = self.workspace_mut();
         workspace.messages.push(message);
         workspace.updated_at = clock::now_rfc3339();
-        self.dirty = true;
+        self.mark_dirty();
     }
 
     pub fn delete_message(&mut self, index: usize) {
@@ -236,7 +333,7 @@ impl App {
         }
         workspace.messages.remove(index);
         workspace.updated_at = clock::now_rfc3339();
-        self.dirty = true;
+        self.mark_dirty();
     }
 
     pub fn duplicate_message(&mut self, index: usize) {
@@ -250,7 +347,7 @@ impl App {
         copy.last_sent_at = None;
         workspace.messages.insert(index + 1, copy);
         workspace.updated_at = clock::now_rfc3339();
-        self.dirty = true;
+        self.mark_dirty();
     }
 
     pub fn toggle_message(&mut self, index: usize) {
@@ -260,7 +357,7 @@ impl App {
         };
         message.enabled = !message.enabled;
         workspace.updated_at = clock::now_rfc3339();
-        self.dirty = true;
+        self.mark_dirty();
     }
 
     // to 是插入位置，范围 0..=len。
@@ -274,7 +371,7 @@ impl App {
         let insert_at = if to > from { to - 1 } else { to };
         workspace.messages.insert(insert_at, message);
         workspace.updated_at = clock::now_rfc3339();
-        self.dirty = true;
+        self.mark_dirty();
     }
 
     pub fn update_message_text(&mut self, index: usize, text: String) {
@@ -284,7 +381,7 @@ impl App {
         };
         message.text = model::truncate_text(text);
         workspace.updated_at = clock::now_rfc3339();
-        self.dirty = true;
+        self.mark_dirty();
     }
 
     pub fn open_new_workspace(&mut self) {
@@ -406,12 +503,244 @@ impl App {
         }
         ctx.request_repaint_after(LOCK_TOUCH_INTERVAL);
     }
+
+    fn poll_hotkey(&mut self) {
+        if self.hotkey_manager.is_none() {
+            return;
+        }
+        let mut pressed = false;
+        while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
+            if event.state == HotKeyState::Pressed {
+                pressed = true;
+            }
+        }
+        if !pressed {
+            return;
+        }
+        if self.hotkey_last.elapsed() < HOTKEY_DEBOUNCE {
+            return;
+        }
+        self.hotkey_last = Instant::now();
+        self.handle_hotkey_press();
+    }
+
+    fn handle_hotkey_press(&mut self) {
+        if self.recording_hotkey || self.dialog.is_some() {
+            return;
+        }
+        if !self.master_enabled {
+            return;
+        }
+        if self.run_state == RunState::Running {
+            self.stop_sending();
+            return;
+        }
+        if self.cursor.capture_on_start {
+            match read_cursor_position() {
+                Ok(position) => {
+                    self.cursor.saved_position = Some(position);
+                    self.cursor.capture_on_start = false;
+                    self.mark_dirty();
+                    tracing::info!(x = position.x, y = position.y, "cursor_captured");
+                }
+                Err(error) => {
+                    tracing::error!(error = %error, "cursor_capture_failed");
+                    self.hint = Some("读取光标位置失败".to_owned());
+                    return;
+                }
+            }
+        }
+        self.start_sending();
+    }
+
+    fn capture_hotkey_input(&mut self, ctx: &egui::Context) {
+        if !self.recording_hotkey {
+            return;
+        }
+        let events = ctx.input(|input| input.events.clone());
+        for event in events {
+            let egui::Event::Key {
+                key,
+                pressed,
+                repeat,
+                modifiers,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            if !pressed || repeat {
+                continue;
+            }
+            if key == egui::Key::Escape {
+                self.recording_hotkey = false;
+                self.hint = None;
+                return;
+            }
+            if !modifiers.ctrl && !modifiers.alt && !modifiers.shift {
+                self.hint = Some("快捷键需包含 Ctrl、Alt 或 Shift".to_owned());
+                continue;
+            }
+            match hotkey::from_egui(key, modifiers) {
+                Some((new_hotkey, text)) => {
+                    self.apply_new_hotkey(new_hotkey, text);
+                    return;
+                }
+                None => {
+                    self.hint = Some("不支持该按键".to_owned());
+                }
+            }
+        }
+    }
+
+    fn apply_new_hotkey(&mut self, new_hotkey: HotKey, text: String) {
+        let Some(manager) = self.hotkey_manager.as_ref() else {
+            self.recording_hotkey = false;
+            self.hint = Some("快捷键初始化失败".to_owned());
+            return;
+        };
+        let previous = self.hotkey_registered;
+        if let Some(previous_hotkey) = previous {
+            let _ = manager.unregister(previous_hotkey);
+        }
+        let result = manager.register(new_hotkey);
+        match result {
+            Ok(()) => {
+                self.hotkey_registered = Some(new_hotkey);
+                self.hotkey_text = text;
+                self.recording_hotkey = false;
+                self.hint = None;
+                self.mark_dirty();
+                tracing::info!(hotkey = %self.hotkey_text, "hotkey_registered");
+            }
+            Err(error) => {
+                tracing::error!(error = %error, hotkey = %text, "hotkey_register_failed");
+                if let Some(previous_hotkey) = previous {
+                    if let Some(manager) = self.hotkey_manager.as_ref() {
+                        let _ = manager.register(previous_hotkey);
+                    }
+                    self.hotkey_registered = Some(previous_hotkey);
+                }
+                self.recording_hotkey = false;
+                self.hint = Some("快捷键注册失败，可能被其他程序占用".to_owned());
+            }
+        }
+    }
+
+    fn poll_sender_events(&mut self) {
+        let mut events = Vec::new();
+        let mut disconnected = false;
+        if let Some(handle) = &self.sender {
+            loop {
+                match handle.events.try_recv() {
+                    Ok(event) => {
+                        let finished = matches!(event, SenderEvent::Finished { .. });
+                        events.push(event);
+                        if finished {
+                            break;
+                        }
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if disconnected {
+            events.push(SenderEvent::Finished {
+                reason: FinishReason::Error,
+                message: Some("发送线程异常退出".to_owned()),
+            });
+        }
+        for event in events {
+            self.apply_sender_event(event);
+        }
+    }
+
+    fn apply_sender_event(&mut self, event: SenderEvent) {
+        match event {
+            SenderEvent::Sent {
+                workspace_id,
+                message_id,
+                next_number,
+            } => {
+                let mut updated = false;
+                if let Some(workspace) = self
+                    .workspaces
+                    .iter_mut()
+                    .find(|workspace| workspace.id == workspace_id)
+                {
+                    if let Some(message) = workspace
+                        .messages
+                        .iter_mut()
+                        .find(|message| message.id == message_id)
+                    {
+                        message.sent_count = message.sent_count.saturating_add(1);
+                        message.last_sent_at = Some(clock::now_rfc3339());
+                        workspace.updated_at = clock::now_rfc3339();
+                        updated = true;
+                    }
+                }
+                self.next_number = next_number;
+                if updated {
+                    self.mark_dirty();
+                }
+            }
+            SenderEvent::RoundCompleted => {
+                self.round = self.round.saturating_add(1);
+            }
+            SenderEvent::Next(number) => {
+                self.next_number = number;
+            }
+            SenderEvent::Finished { reason, message } => {
+                if let Some(handle) = self.sender.take() {
+                    let _ = handle.join.join();
+                }
+                if self.run_state == RunState::Running {
+                    self.run_state = RunState::Stopped;
+                }
+                match reason {
+                    FinishReason::Error => {
+                        self.hint = Some(message.unwrap_or_else(|| "发送失败，已停止".to_owned()));
+                    }
+                    FinishReason::CornerStop => {
+                        self.hint = Some("光标已移至屏幕左上角，发送停止".to_owned());
+                    }
+                    FinishReason::Stopped | FinishReason::Completed => {}
+                }
+                tracing::info!(reason = ?reason, "sender_finished");
+            }
+        }
+    }
+
+    fn sync_sender_input(&mut self) {
+        if self.sender.is_none() || self.synced_rev == self.input_rev {
+            return;
+        }
+        let input = build_sender_input(
+            &self.workspaces,
+            self.active_workspace,
+            &self.cursor,
+            self.master_enabled,
+        );
+        match self.shared.lock() {
+            Ok(mut guard) => *guard = input,
+            Err(poisoned) => *poisoned.into_inner() = input,
+        }
+        self.synced_rev = self.input_rev;
+    }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.update_window_state(ui.ctx());
         self.touch_lock(ui.ctx());
+        self.poll_hotkey();
+        self.poll_sender_events();
+        self.capture_hotkey_input(ui.ctx());
+        self.sync_sender_input();
         if !self.master_enabled {
             self.stop_sending();
         }
@@ -421,11 +750,60 @@ impl eframe::App for App {
         ui::detail_panel::show(ui, self);
         ui::message_list::show(ui, self);
         ui::dialogs::show(ui.ctx(), self);
+        if self.sender.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(100));
+        }
         self.autosave(ui.ctx());
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(handle) = self.sender.take() {
+            handle.stop.store(true, Ordering::SeqCst);
+            let _ = handle.join.join();
+        }
         self.save_now();
         tracing::info!("app_exited");
     }
+}
+
+fn build_sender_input(
+    workspaces: &[Workspace],
+    active: usize,
+    cursor: &CursorConfig,
+    master_enabled: bool,
+) -> SenderInput {
+    let workspace = &workspaces[active];
+    SenderInput {
+        workspace_id: workspace.id,
+        messages: workspace
+            .messages
+            .iter()
+            .map(|message| sender::MessageInput {
+                id: message.id,
+                text: message.text.clone(),
+                enabled: message.enabled,
+            })
+            .collect(),
+        settings: sender::SettingsInput {
+            send_mode: workspace.settings.send_mode,
+            loop_continuously: workspace.settings.loop_continuously,
+            interval_ms: workspace.settings.interval_ms,
+            enter_delay_ms: workspace.settings.enter_delay_ms,
+        },
+        cursor: sender::CursorInput {
+            saved_position: cursor.saved_position,
+            use_saved_position: cursor.use_saved_position,
+            click_delay_ms: cursor.click_delay_ms,
+            post_enter_click_mode: cursor.post_enter_click_mode,
+        },
+        master_enabled,
+    }
+}
+
+fn read_cursor_position() -> Result<Position, String> {
+    let enigo = Enigo::new(&EnigoSettings::default()).map_err(|error| error.to_string())?;
+    enigo
+        .location()
+        .map(|(x, y)| Position { x, y })
+        .map_err(|error| error.to_string())
 }
