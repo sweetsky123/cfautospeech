@@ -253,7 +253,6 @@ fn row(ui: &mut egui::Ui, app: &mut App, index: usize) {
     }
 
     if toggle {
-        let message = &mut app.workspaces[workspace_index].messages[index];
-        message.enabled = !message.enabled;
+        app.toggle_message(index);
     }
 }

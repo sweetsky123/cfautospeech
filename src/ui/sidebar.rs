@@ -113,6 +113,6 @@ fn new_workspace_row(ui: &mut egui::Ui, app: &mut App) {
         );
     }
     if response.clicked() {
-        app.new_workspace();
+        app.add_workspace();
     }
 }

@@ -1,20 +1,33 @@
-//! 运行时数据模型。第二步只做内存态，持久化在第三步接入。
+//! 运行时数据模型。持久化结构在 config 模块，字段一一对应。
 
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+use crate::clock;
+
+pub const MESSAGE_MAX_CHARS: usize = 5000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SendMode {
     #[default]
     Sequential,
     Random,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PostEnterClickMode {
     #[default]
     None,
     CurrentPosition,
     SavedPosition,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Position {
+    pub x: i32,
+    pub y: i32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -58,13 +71,15 @@ pub struct WorkspaceSettings {
 pub struct Workspace {
     pub id: Uuid,
     pub name: String,
+    pub created_at: String,
+    pub updated_at: String,
     pub settings: WorkspaceSettings,
     pub messages: Vec<Message>,
 }
 
 #[derive(Clone, Debug)]
 pub struct CursorConfig {
-    pub saved_position: Option<(i32, i32)>,
+    pub saved_position: Option<Position>,
     pub capture_on_start: bool,
     pub use_saved_position: bool,
     pub click_delay_ms: u32,
@@ -80,50 +95,32 @@ pub fn default_settings() -> WorkspaceSettings {
     }
 }
 
-pub fn mock_workspaces() -> Vec<Workspace> {
-    vec![
-        Workspace {
-            id: Uuid::new_v4(),
-            name: "主群组".to_owned(),
-            settings: default_settings(),
-            messages: vec![
-                message("早盘提醒 9:30 开盘，注意关注量能变化", true, 12),
-                message("午间复盘已更新，请查看最新数据", true, 8),
-                message("收盘数据汇总待发布", false, 0),
-                message("晚间策略总结，明日关注三个方向", true, 3),
-                message(
-                    "测试消息占位，用于检查长文本截断效果，这一条故意写得比较长，确认列表不会撑高行高，hover 时可以看到完整内容",
-                    true,
-                    0,
-                ),
-                message("周末休市提醒", true, 1),
-            ],
-        },
-        Workspace {
-            id: Uuid::new_v4(),
-            name: "备用群".to_owned(),
-            settings: default_settings(),
-            messages: vec![
-                message("备用群欢迎语", true, 5),
-                message("活动通知模板", true, 2),
-                message("暂停使用", false, 0),
-            ],
-        },
-        Workspace {
-            id: Uuid::new_v4(),
-            name: "测试区".to_owned(),
-            settings: default_settings(),
-            messages: vec![message("测试条目", true, 0)],
-        },
-    ]
+pub fn new_workspace(name: String) -> Workspace {
+    let now = clock::now_rfc3339();
+    Workspace {
+        id: Uuid::new_v4(),
+        name,
+        created_at: now.clone(),
+        updated_at: now,
+        settings: default_settings(),
+        messages: Vec::new(),
+    }
 }
 
-fn message(text: &str, enabled: bool, sent_count: u32) -> Message {
+pub fn new_message(text: String) -> Message {
     Message {
         id: Uuid::new_v4(),
-        text: text.to_owned(),
-        enabled,
-        sent_count,
+        text: truncate_text(text),
+        enabled: true,
+        sent_count: 0,
         last_sent_at: None,
+    }
+}
+
+pub fn truncate_text(text: String) -> String {
+    if text.chars().count() > MESSAGE_MAX_CHARS {
+        text.chars().take(MESSAGE_MAX_CHARS).collect()
+    } else {
+        text
     }
 }

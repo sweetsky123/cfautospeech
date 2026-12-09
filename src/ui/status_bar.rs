@@ -69,17 +69,22 @@ pub fn show(ui: &mut egui::Ui, app: &App) {
                 );
                 separator(ui);
                 let cursor = match app.cursor.saved_position {
-                    Some((x, y)) => format!("({x}, {y})"),
+                    Some(position) => format!("({}, {})", position.x, position.y),
                     None => "未保存".to_owned(),
                 };
                 field(ui, "已存光标", cursor, true, theme::TEXT_SECONDARY);
 
-                if let Some(hint) = &app.hint {
+                if let Some(text) = app.save_error.as_ref().or(app.hint.as_ref()) {
+                    let color = if app.save_error.is_some() {
+                        theme::DANGER
+                    } else {
+                        theme::ACCENT
+                    };
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            egui::RichText::new(hint)
+                            egui::RichText::new(text)
                                 .size(theme::FONT_SMALL)
-                                .color(theme::DANGER),
+                                .color(color),
                         );
                     });
                 }

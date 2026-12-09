@@ -26,7 +26,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         .color(theme::TEXT_PRIMARY),
                 );
                 ui.add_space(8.0);
-                widgets::toggle(ui, &mut app.master_enabled, "发送功能总开关");
+                if widgets::toggle(ui, &mut app.master_enabled, "发送功能总开关").changed() {
+                    app.mark_dirty();
+                }
                 if !app.master_enabled {
                     app.stop_sending();
                 }
