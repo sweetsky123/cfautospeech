@@ -1,5 +1,6 @@
 //! 应用状态、发送器与配置持久化。
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Mutex};
@@ -37,6 +38,7 @@ pub enum Dialog {
     Text { target: TextTarget, value: String },
     ConfirmDeleteWorkspace { index: usize },
     ConfirmDeleteMessage { index: usize },
+    Settings,
 }
 
 pub struct App {
@@ -52,6 +54,7 @@ pub struct App {
     pub save_error: Option<String>,
     pub dialog: Option<Dialog>,
     pub recording_hotkey: bool,
+    logs_dir: PathBuf,
     shared: Arc<Mutex<SenderInput>>,
     sender: Option<SenderHandle>,
     ctx: egui::Context,
@@ -74,6 +77,7 @@ impl App {
         loaded: LoadedConfig,
         store: ConfigStore,
         lock: Option<LockGuard>,
+        logs_dir: PathBuf,
     ) -> Self {
         theme::apply(&cc.egui_ctx);
         let runtime = loaded.config.into_runtime();
@@ -104,6 +108,7 @@ impl App {
             save_error: None,
             dialog: None,
             recording_hotkey: false,
+            logs_dir,
             shared,
             sender: None,
             ctx: cc.egui_ctx.clone(),
@@ -382,6 +387,33 @@ impl App {
         message.text = model::truncate_text(text);
         workspace.updated_at = clock::now_rfc3339();
         self.mark_dirty();
+    }
+
+    pub fn config_path(&self) -> PathBuf {
+        self.store.path().to_path_buf()
+    }
+
+    pub fn config_dir(&self) -> PathBuf {
+        self.store
+            .path()
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default()
+    }
+
+    pub fn logs_dir(&self) -> &Path {
+        &self.logs_dir
+    }
+
+    pub fn open_settings(&mut self) {
+        self.dialog = Some(Dialog::Settings);
+    }
+
+    pub fn open_folder(&mut self, path: &Path) {
+        if let Err(error) = std::process::Command::new("explorer.exe").arg(path).spawn() {
+            tracing::error!(error = %error, path = %path.display(), "open_folder_failed");
+            self.hint = Some("打开目录失败".to_owned());
+        }
     }
 
     pub fn open_new_workspace(&mut self) {

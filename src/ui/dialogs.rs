@@ -38,6 +38,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) {
             Some("其全部消息将一并删除。"),
             |app| app.delete_workspace(index),
         ),
+        Dialog::Settings => show_settings(ctx, app),
     }
 }
 
@@ -99,6 +100,84 @@ fn show_text(ctx: &egui::Context, app: &mut App, target: TextTarget, mut value: 
         _ => {
             if !modal.should_close() {
                 app.dialog = Some(Dialog::Text { target, value });
+            }
+        }
+    }
+}
+
+enum SettingsAction {
+    None,
+    OpenConfig,
+    OpenLogs,
+    Close,
+}
+
+fn show_settings(ctx: &egui::Context, app: &mut App) {
+    let config_path = app.config_path();
+    let config_dir = app.config_dir();
+    let logs_dir = app.logs_dir().to_path_buf();
+    let modal = egui::Modal::new(egui::Id::unique("settings_dialog"))
+        .frame(dialog_frame())
+        .show(ctx, |ui| {
+            ui.set_width(480.0);
+            ui.label(
+                egui::RichText::new("设置")
+                    .size(14.0)
+                    .strong()
+                    .color(theme::TEXT_PRIMARY),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(format!("版本 {}", env!("CARGO_PKG_VERSION")))
+                    .size(12.0)
+                    .color(theme::TEXT_SECONDARY),
+            );
+            ui.add_space(10.0);
+            ui.label(
+                egui::RichText::new("配置文件")
+                    .size(12.0)
+                    .color(theme::TEXT_SECONDARY),
+            );
+            ui.label(
+                egui::RichText::new(config_path.display().to_string())
+                    .monospace()
+                    .size(11.0)
+                    .color(theme::TEXT_PRIMARY),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new("日志目录")
+                    .size(12.0)
+                    .color(theme::TEXT_SECONDARY),
+            );
+            ui.label(
+                egui::RichText::new(logs_dir.display().to_string())
+                    .monospace()
+                    .size(11.0)
+                    .color(theme::TEXT_PRIMARY),
+            );
+            ui.add_space(12.0);
+            let mut action = SettingsAction::None;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("关闭").clicked() {
+                    action = SettingsAction::Close;
+                }
+                if ui.button("打开日志目录").clicked() {
+                    action = SettingsAction::OpenLogs;
+                }
+                if ui.button("打开配置目录").clicked() {
+                    action = SettingsAction::OpenConfig;
+                }
+            });
+            action
+        });
+    match modal.inner {
+        SettingsAction::OpenConfig => app.open_folder(&config_dir),
+        SettingsAction::OpenLogs => app.open_folder(&logs_dir),
+        SettingsAction::Close => {}
+        SettingsAction::None => {
+            if !modal.should_close() {
+                app.dialog = Some(Dialog::Settings);
             }
         }
     }

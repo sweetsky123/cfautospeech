@@ -398,6 +398,10 @@ impl ConfigStore {
         }
     }
 
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
     pub fn save(&mut self, config: &ConfigFile) -> Result<(), ConfigError> {
         let result = self.write(config);
         if result.is_err() {

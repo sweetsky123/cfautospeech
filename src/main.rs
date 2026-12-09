@@ -34,6 +34,7 @@ fn main() -> anyhow::Result<()> {
     let loaded = config::load(&paths.config_path);
     let window = loaded.config.window.clone();
     let store = config::ConfigStore::new(paths.config_path.clone());
+    let logs_dir = paths.logs_dir.clone();
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("自动发言工具")
@@ -53,7 +54,7 @@ fn main() -> anyhow::Result<()> {
     eframe::run_native(
         "自动发言工具",
         options,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, loaded, store, lock)))),
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, loaded, store, lock, logs_dir)))),
     )
     .map_err(|error| anyhow::anyhow!("窗口创建失败：{error}"))?;
 
