@@ -1,0 +1,187 @@
+//! 右侧详情面板。上段工作区设置，下段全局设置。
+
+use eframe::egui;
+
+use crate::app::App;
+use crate::model::PostEnterClickMode;
+use crate::theme;
+
+pub fn show(ui: &mut egui::Ui, app: &mut App) {
+    egui::Panel::right("details")
+        .exact_size(300.0)
+        .resizable(false)
+        .show_separator_line(true)
+        .frame(
+            egui::Frame::NONE
+                .fill(theme::SURFACE)
+                .inner_margin(egui::Margin::same(12)),
+        )
+        .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    section_header(ui, "工作区设置");
+                    workspace_section(ui, app);
+                    section_header(ui, "全局设置");
+                    global_section(ui, app);
+                });
+        });
+}
+
+fn section_header(ui: &mut egui::Ui, text: &str) {
+    ui.add_space(8.0);
+    ui.label(
+        egui::RichText::new(text)
+            .size(theme::FONT_SMALL)
+            .color(theme::TEXT_SECONDARY),
+    );
+    ui.add_space(2.0);
+    ui.separator();
+    ui.add_space(6.0);
+}
+
+fn workspace_section(ui: &mut egui::Ui, app: &mut App) {
+    let workspace = &mut app.workspaces[app.active_workspace];
+    egui::Grid::new("workspace_settings")
+        .num_columns(2)
+        .spacing([8.0, 6.0])
+        .show(ui, |ui| {
+            label(ui, "名称");
+            ui.add(egui::TextEdit::singleline(&mut workspace.name).desired_width(150.0));
+            ui.end_row();
+
+            label(ui, "发送模式");
+            ui.horizontal(|ui| {
+                ui.radio_value(
+                    &mut workspace.settings.send_mode,
+                    crate::model::SendMode::Sequential,
+                    "顺序",
+                );
+                ui.radio_value(
+                    &mut workspace.settings.send_mode,
+                    crate::model::SendMode::Random,
+                    "随机",
+                );
+            });
+            ui.end_row();
+
+            label(ui, "循环");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut workspace.settings.loop_continuously, true, "连续循环");
+                ui.radio_value(&mut workspace.settings.loop_continuously, false, "单轮停止");
+            });
+            ui.end_row();
+
+            label(ui, "发送间隔");
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut workspace.settings.interval_ms)
+                        .range(0..=60000)
+                        .speed(10),
+                );
+                unit(ui, "ms");
+            });
+            ui.end_row();
+
+            label(ui, "回车延迟");
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut workspace.settings.enter_delay_ms)
+                        .range(0..=60000)
+                        .speed(10),
+                );
+                unit(ui, "ms");
+            });
+            ui.end_row();
+        });
+}
+
+fn global_section(ui: &mut egui::Ui, app: &mut App) {
+    ui.horizontal(|ui| {
+        label(ui, "全局快捷键");
+        let _ = ui.add(
+            egui::Button::new(egui::RichText::new(&app.hotkey_text).monospace().size(12.0))
+                .min_size(egui::vec2(110.0, 22.0)),
+        );
+    });
+    ui.add_space(6.0);
+
+    ui.checkbox(&mut app.cursor.capture_on_start, "本次启动保存光标位置");
+    ui.label(
+        egui::RichText::new("按下快捷键时记录，记录后自动取消勾选")
+            .size(11.0)
+            .color(theme::TEXT_DISABLED),
+    );
+
+    let has_saved = app.cursor.saved_position.is_some();
+    ui.add_enabled_ui(has_saved, |ui| {
+        ui.checkbox(&mut app.cursor.use_saved_position, "使用已保存的光标位置");
+    });
+    ui.add_space(6.0);
+
+    label(ui, "回车后点击");
+    ui.add_space(2.0);
+    ui.radio_value(
+        &mut app.cursor.post_enter_click_mode,
+        PostEnterClickMode::None,
+        "无",
+    );
+    ui.radio_value(
+        &mut app.cursor.post_enter_click_mode,
+        PostEnterClickMode::CurrentPosition,
+        "当前位置点击",
+    );
+    ui.add_enabled_ui(has_saved, |ui| {
+        ui.radio_value(
+            &mut app.cursor.post_enter_click_mode,
+            PostEnterClickMode::SavedPosition,
+            "移动到已存位置点击",
+        );
+    });
+    ui.add_space(8.0);
+
+    ui.horizontal(|ui| {
+        label(ui, "已启用条目");
+        value(
+            ui,
+            format!(
+                "{}/{}",
+                app.enabled_message_count(),
+                app.workspace().messages.len()
+            ),
+        );
+    });
+    ui.horizontal(|ui| {
+        label(ui, "已保存光标");
+        let text = match app.cursor.saved_position {
+            Some((x, y)) => format!("({x}, {y})"),
+            None => "未保存".to_owned(),
+        };
+        value(ui, text);
+    });
+}
+
+fn label(ui: &mut egui::Ui, text: &str) {
+    ui.label(
+        egui::RichText::new(text)
+            .size(theme::FONT_SMALL)
+            .color(theme::TEXT_SECONDARY),
+    );
+}
+
+fn value(ui: &mut egui::Ui, text: String) {
+    ui.label(
+        egui::RichText::new(text)
+            .monospace()
+            .size(theme::FONT_SMALL)
+            .color(theme::TEXT_PRIMARY),
+    );
+}
+
+fn unit(ui: &mut egui::Ui, text: &str) {
+    ui.label(
+        egui::RichText::new(text)
+            .size(theme::FONT_SMALL)
+            .color(theme::TEXT_DISABLED),
+    );
+}
