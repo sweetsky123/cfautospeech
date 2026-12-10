@@ -680,8 +680,13 @@ impl App {
                 self.hint = None;
                 return;
             }
-            if !modifiers.ctrl && !modifiers.alt && !modifiers.shift {
-                self.hint = Some("快捷键需包含 Ctrl、Alt 或 Shift".to_owned());
+            if !modifiers.ctrl
+                && !modifiers.alt
+                && !modifiers.shift
+                && !hotkey::allows_without_modifiers(key)
+            {
+                self.hint =
+                    Some("单键只支持 F1-F11、F13-F20；其他键需配合 Ctrl、Alt 或 Shift".to_owned());
                 continue;
             }
             match hotkey::from_egui(key, modifiers) {

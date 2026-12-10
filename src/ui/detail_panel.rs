@@ -135,7 +135,7 @@ fn global_section(ui: &mut egui::Ui, app: &mut App) {
     ui.horizontal(|ui| {
         label(ui, "全局快捷键");
         let text = if app.recording_hotkey {
-            "按下组合键".to_owned()
+            "按下快捷键".to_owned()
         } else {
             app.hotkey_text.clone()
         };
@@ -151,7 +151,13 @@ fn global_section(ui: &mut egui::Ui, app: &mut App) {
     });
     if app.recording_hotkey {
         ui.label(
-            egui::RichText::new("按 Esc 取消，需包含 Ctrl、Alt 或 Shift")
+            egui::RichText::new("按 Esc 取消；可带 Ctrl/Alt/Shift，或使用单个功能键")
+                .size(11.0)
+                .color(theme::TEXT_DISABLED),
+        );
+    } else {
+        ui.label(
+            egui::RichText::new("单键仅支持 F1-F11、F13-F20，会全局占用该键")
                 .size(11.0)
                 .color(theme::TEXT_DISABLED),
         );

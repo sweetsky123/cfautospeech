@@ -49,7 +49,8 @@ pub fn setup(text: &str) -> HotkeySetup {
     }
 }
 
-// 只接受 Ctrl、Alt、Shift 组合。Win 键在应用内收不到可靠事件，不提供录制。
+// Win 键在应用内收不到可靠事件，不提供录制。普通字符和编辑键必须带
+// Ctrl/Alt/Shift；单独的功能键可以注册，但会全局占用该键。
 pub fn from_egui(key: egui::Key, modifiers: egui::Modifiers) -> Option<(HotKey, String)> {
     let (code, key_name) = code_for_key(key)?;
     let mut parts = Vec::new();
@@ -66,12 +67,39 @@ pub fn from_egui(key: egui::Key, modifiers: egui::Modifiers) -> Option<(HotKey, 
         mods |= Modifiers::SHIFT;
         parts.push("Shift");
     }
-    if parts.is_empty() {
+    if parts.is_empty() && !allows_without_modifiers(key) {
         return None;
     }
     parts.push(key_name);
     let hotkey = HotKey::new(Some(mods), code);
     Some((hotkey, parts.join("+")))
+}
+
+/// A bare function key is usable, but it will be swallowed globally while
+/// registered. F12 is reserved by Windows for debuggers.
+pub fn allows_without_modifiers(key: egui::Key) -> bool {
+    matches!(
+        key,
+        egui::Key::F1
+            | egui::Key::F2
+            | egui::Key::F3
+            | egui::Key::F4
+            | egui::Key::F5
+            | egui::Key::F6
+            | egui::Key::F7
+            | egui::Key::F8
+            | egui::Key::F9
+            | egui::Key::F10
+            | egui::Key::F11
+            | egui::Key::F13
+            | egui::Key::F14
+            | egui::Key::F15
+            | egui::Key::F16
+            | egui::Key::F17
+            | egui::Key::F18
+            | egui::Key::F19
+            | egui::Key::F20
+    )
 }
 
 fn code_for_key(key: egui::Key) -> Option<(Code, &'static str)> {
