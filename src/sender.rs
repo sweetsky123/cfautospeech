@@ -6,11 +6,12 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use arboard::Clipboard;
 use eframe::egui;
 use enigo::{Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 use uuid::Uuid;
 
-use crate::model::{Position, PostEnterClickMode, SendMode};
+use crate::model::{Position, PostEnterClickMode, SendMode, TextInputMode};
 
 #[derive(Clone, Debug)]
 pub struct MessageInput {
@@ -40,6 +41,7 @@ pub struct CursorInput {
 #[derive(Clone, Debug)]
 pub struct SenderInput {
     pub workspace_id: Uuid,
+    pub text_input_mode: TextInputMode,
     pub messages: Vec<MessageInput>,
     pub settings: SettingsInput,
     pub cursor: CursorInput,
@@ -118,6 +120,9 @@ fn run(
         ctx,
         rng: Rng(seed | 1),
     };
+    // Wait for the global-hotkey modifiers to be released so the first
+    // synthetic keystroke is not swallowed by the hotkey itself.
+    let _ = runner.wait(Duration::from_millis(120));
     let mode = runner.input().settings.send_mode;
     let result = match mode {
         SendMode::Sequential => runner.sequential(),
@@ -239,6 +244,7 @@ impl Runner {
                 &input.cursor,
                 input.settings.enter_delay_ms,
                 input.settings.typing_interval_ms,
+                input.text_input_mode,
             )? {
                 SendOutcome::Sent => {}
                 SendOutcome::Stopped => return Ok(FinishReason::Stopped),
@@ -306,6 +312,7 @@ impl Runner {
                     &latest.cursor,
                     latest.settings.enter_delay_ms,
                     latest.settings.typing_interval_ms,
+                    latest.text_input_mode,
                 )? {
                     SendOutcome::Sent => {}
                     SendOutcome::Stopped => return Ok(FinishReason::Stopped),
@@ -349,6 +356,7 @@ impl Runner {
         cursor: &CursorInput,
         enter_delay_ms: u32,
         typing_interval_ms: u32,
+        text_input_mode: TextInputMode,
     ) -> Result<SendOutcome, String> {
         if cursor.use_saved_position {
             if let Some(position) = cursor.saved_position {
@@ -361,27 +369,36 @@ impl Runner {
                 }
             }
         }
-        if typing_interval_ms == 0 {
-            self.enigo.text(text).map_err(|error| {
-                tracing::error!(error = %error, "text_input_failed");
-                "键盘输入失败".to_owned()
-            })?;
-        } else {
-            let interval = Duration::from_millis(u64::from(typing_interval_ms));
-            for character in text.chars() {
-                if self.stopped() {
-                    return Ok(SendOutcome::Stopped);
-                }
-                self.enigo.text(&character.to_string()).map_err(|error| {
-                    tracing::error!(error = %error, "text_input_failed");
-                    "键盘输入失败".to_owned()
-                })?;
-                match self.wait(interval) {
-                    WaitOutcome::Elapsed => {}
-                    WaitOutcome::Stopped => return Ok(SendOutcome::Stopped),
-                    WaitOutcome::Corner => return Ok(SendOutcome::Corner),
+        match text_input_mode {
+            TextInputMode::Keyboard => {
+                if typing_interval_ms == 0 {
+                    self.enigo.text(text).map_err(|error| {
+                        tracing::error!(error = %error, "text_input_failed");
+                        "键盘输入失败".to_owned()
+                    })?;
+                } else {
+                    let interval = Duration::from_millis(u64::from(typing_interval_ms));
+                    for character in text.chars() {
+                        if self.stopped() {
+                            return Ok(SendOutcome::Stopped);
+                        }
+                        self.enigo.text(&character.to_string()).map_err(|error| {
+                            tracing::error!(error = %error, "text_input_failed");
+                            "键盘输入失败".to_owned()
+                        })?;
+                        match self.wait(interval) {
+                            WaitOutcome::Elapsed => {}
+                            WaitOutcome::Stopped => return Ok(SendOutcome::Stopped),
+                            WaitOutcome::Corner => return Ok(SendOutcome::Corner),
+                        }
+                    }
                 }
             }
+            TextInputMode::Clipboard => match self.paste_text(text)? {
+                SendOutcome::Sent => {}
+                SendOutcome::Stopped => return Ok(SendOutcome::Stopped),
+                SendOutcome::Corner => return Ok(SendOutcome::Corner),
+            },
         }
         if cursor.click_before_enter {
             self.click()?;
@@ -413,6 +430,50 @@ impl Runner {
             }
         }
         Ok(SendOutcome::Sent)
+    }
+
+    fn paste_text(&mut self, text: &str) -> Result<SendOutcome, String> {
+        let mut clipboard = Clipboard::new().map_err(|error| {
+            tracing::error!(error = %error, "clipboard_init_failed");
+            "剪贴板不可用".to_owned()
+        })?;
+        let previous = clipboard.get_text().ok();
+        clipboard.set_text(text).map_err(|error| {
+            tracing::error!(error = %error, "clipboard_set_failed");
+            "剪贴板写入失败".to_owned()
+        })?;
+        match self.wait(Duration::from_millis(50)) {
+            WaitOutcome::Elapsed => {}
+            WaitOutcome::Stopped => {
+                restore_clipboard(&mut clipboard, previous);
+                return Ok(SendOutcome::Stopped);
+            }
+            WaitOutcome::Corner => {
+                restore_clipboard(&mut clipboard, previous);
+                return Ok(SendOutcome::Corner);
+            }
+        }
+        let paste_result = self.press_ctrl_v();
+        let outcome = self.wait(Duration::from_millis(200));
+        restore_clipboard(&mut clipboard, previous);
+        paste_result?;
+        match outcome {
+            WaitOutcome::Elapsed => Ok(SendOutcome::Sent),
+            WaitOutcome::Stopped => Ok(SendOutcome::Stopped),
+            WaitOutcome::Corner => Ok(SendOutcome::Corner),
+        }
+    }
+
+    fn press_ctrl_v(&mut self) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            windows_key::ctrl_v();
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            Err("剪贴板粘贴仅支持 Windows".to_owned())
+        }
     }
 
     fn move_to(&mut self, target: Position) -> Result<(), String> {
@@ -451,6 +512,44 @@ impl Runner {
             let swap_with = self.rng.below(index + 1);
             items.swap(index, swap_with);
         }
+    }
+}
+
+#[cfg(windows)]
+mod windows_key {
+    const VK_CONTROL: u8 = 0x11;
+    const VK_V: u8 = 0x56;
+    const KEYEVENTF_KEYUP: u32 = 0x0002;
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn keybd_event(vk: u8, scan: u8, flags: u32, extra_info: usize);
+    }
+
+    /// Sends Ctrl+V with the legacy `keybd_event` API, which is more reliable
+    /// than `SendInput` for clipboard paste in some foreground applications.
+    pub fn ctrl_v() {
+        // SAFETY: `keybd_event` has no pointer arguments and only injects the
+        // documented virtual-key events.
+        unsafe {
+            keybd_event(VK_CONTROL, 0, 0, 0);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            keybd_event(VK_V, 0, 0, 0);
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            keybd_event(VK_V, 0, KEYEVENTF_KEYUP, 0);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0);
+        }
+    }
+}
+
+fn restore_clipboard(clipboard: &mut Clipboard, previous: Option<String>) {
+    let result = match previous {
+        Some(text) => clipboard.set_text(text),
+        None => clipboard.clear(),
+    };
+    if let Err(error) = result {
+        tracing::warn!(error = %error, "clipboard_restore_failed");
     }
 }
 

@@ -4,7 +4,7 @@ use eframe::egui;
 
 use crate::app::App;
 use crate::clock;
-use crate::model::{PostEnterClickMode, SendMode};
+use crate::model::{PostEnterClickMode, SendMode, TextInputMode};
 use crate::theme;
 
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
@@ -156,6 +156,30 @@ fn global_section(ui: &mut egui::Ui, app: &mut App) {
                 .color(theme::TEXT_DISABLED),
         );
     }
+    ui.add_space(6.0);
+
+    label(ui, "文本输入");
+    ui.horizontal(|ui| {
+        changed |= ui
+            .radio_value(
+                &mut app.text_input_mode,
+                TextInputMode::Keyboard,
+                "键盘事件",
+            )
+            .changed();
+        changed |= ui
+            .radio_value(
+                &mut app.text_input_mode,
+                TextInputMode::Clipboard,
+                "剪贴板粘贴",
+            )
+            .changed();
+    });
+    ui.label(
+        egui::RichText::new("游戏内中文建议剪贴板，需目标支持 Ctrl+V")
+            .size(11.0)
+            .color(theme::TEXT_DISABLED),
+    );
     ui.add_space(6.0);
 
     changed |= ui

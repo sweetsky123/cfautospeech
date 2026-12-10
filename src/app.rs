@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::clock;
 use crate::config::{self, ConfigFile, ConfigStore, LoadedConfig, WindowConfig};
 use crate::hotkey;
-use crate::model::{self, CursorConfig, Position, RunState, Workspace};
+use crate::model::{self, CursorConfig, Position, RunState, TextInputMode, Workspace};
 use crate::sender::{self, FinishReason, SenderEvent, SenderHandle, SenderInput};
 use crate::single_instance::LockGuard;
 use crate::theme;
@@ -46,6 +46,7 @@ pub struct App {
     pub active_workspace: usize,
     pub master_enabled: bool,
     pub hotkey_text: String,
+    pub text_input_mode: TextInputMode,
     pub run_state: RunState,
     pub cursor: CursorConfig,
     pub round: u32,
@@ -91,7 +92,7 @@ impl App {
                 .name("hotkey-listener".to_owned())
                 .spawn(move || {
                     while let Ok(event) = GlobalHotKeyEvent::receiver().recv() {
-                        if event.state == HotKeyState::Pressed {
+                        if event.state == HotKeyState::Released {
                             pending.store(true, Ordering::SeqCst);
                             wake_ctx.request_repaint();
                         }
@@ -104,6 +105,7 @@ impl App {
             runtime.active_workspace,
             &runtime.cursor,
             runtime.master_enabled,
+            runtime.text_input_mode,
         )));
         let next_number = runtime.workspaces[runtime.active_workspace]
             .messages
@@ -116,6 +118,7 @@ impl App {
             active_workspace: runtime.active_workspace,
             master_enabled: runtime.master_enabled,
             hotkey_text: runtime.hotkey,
+            text_input_mode: runtime.text_input_mode,
             run_state: RunState::Idle,
             cursor: runtime.cursor,
             round: 0,
@@ -208,6 +211,7 @@ impl App {
             self.active_workspace,
             &self.cursor,
             self.master_enabled,
+            self.text_input_mode,
         );
         match self.shared.lock() {
             Ok(mut guard) => *guard = input,
@@ -481,6 +485,7 @@ impl App {
             active_workspace_id: self.workspaces[self.active_workspace].id,
             hotkey: self.hotkey_text.clone(),
             master_enabled: self.master_enabled,
+            text_input_mode: self.text_input_mode,
             window: self.window.clone(),
             cursor: (&self.cursor).into(),
             workspaces: self.workspaces.iter().map(Into::into).collect(),
@@ -767,6 +772,7 @@ impl App {
             self.active_workspace,
             &self.cursor,
             self.master_enabled,
+            self.text_input_mode,
         );
         match self.shared.lock() {
             Ok(mut guard) => *guard = input,
@@ -814,10 +820,12 @@ fn build_sender_input(
     active: usize,
     cursor: &CursorConfig,
     master_enabled: bool,
+    text_input_mode: TextInputMode,
 ) -> SenderInput {
     let workspace = &workspaces[active];
     SenderInput {
         workspace_id: workspace.id,
+        text_input_mode,
         messages: workspace
             .messages
             .iter()

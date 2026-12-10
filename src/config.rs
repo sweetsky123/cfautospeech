@@ -42,6 +42,8 @@ pub struct ConfigFile {
     pub active_workspace_id: Uuid,
     pub hotkey: String,
     pub master_enabled: bool,
+    #[serde(default)]
+    pub text_input_mode: model::TextInputMode,
     pub window: WindowConfig,
     pub cursor: CursorConfigFile,
     pub workspaces: Vec<WorkspaceFile>,
@@ -140,6 +142,7 @@ pub struct RuntimeConfig {
     pub active_workspace: usize,
     pub master_enabled: bool,
     pub hotkey: String,
+    pub text_input_mode: model::TextInputMode,
     pub cursor: CursorConfig,
     pub window: WindowConfig,
 }
@@ -156,6 +159,7 @@ impl ConfigFile {
             active_workspace,
             master_enabled: self.master_enabled,
             hotkey: self.hotkey,
+            text_input_mode: self.text_input_mode,
             cursor: CursorConfig::from(self.cursor),
             window: self.window,
         }
@@ -281,6 +285,7 @@ pub fn default_config() -> ConfigFile {
         active_workspace_id: workspace.id,
         hotkey: "Ctrl+Alt+S".to_owned(),
         master_enabled: true,
+        text_input_mode: model::TextInputMode::Keyboard,
         window: WindowConfig::default(),
         cursor: CursorConfigFile::default(),
         workspaces: vec![workspace],

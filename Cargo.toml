@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.105"
+arboard = { version = "3.7.0", default-features = false }
 eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "default_fonts", "glow", "system_fonts"] }
 enigo = "0.6.1"
 global-hotkey = "0.11.0"
