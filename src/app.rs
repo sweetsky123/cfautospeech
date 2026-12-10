@@ -1,7 +1,7 @@
 //! 应用状态、发送器与配置持久化。
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::TryRecvError;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -60,6 +60,7 @@ pub struct App {
     ctx: egui::Context,
     hotkey_manager: Option<GlobalHotKeyManager>,
     hotkey_registered: Option<HotKey>,
+    hotkey_pending: Arc<AtomicBool>,
     hotkey_last: Instant,
     input_rev: u64,
     synced_rev: u64,
@@ -82,6 +83,21 @@ impl App {
         theme::apply(&cc.egui_ctx);
         let runtime = loaded.config.into_runtime();
         let hotkey_setup = hotkey::setup(&runtime.hotkey);
+        let hotkey_pending = Arc::new(AtomicBool::new(false));
+        if hotkey_setup.manager.is_some() {
+            let pending = Arc::clone(&hotkey_pending);
+            let wake_ctx = cc.egui_ctx.clone();
+            let _ = std::thread::Builder::new()
+                .name("hotkey-listener".to_owned())
+                .spawn(move || {
+                    while let Ok(event) = GlobalHotKeyEvent::receiver().recv() {
+                        if event.state == HotKeyState::Pressed {
+                            pending.store(true, Ordering::SeqCst);
+                            wake_ctx.request_repaint();
+                        }
+                    }
+                });
+        }
         let hint = loaded.hint.or(hotkey_setup.hint);
         let shared = Arc::new(Mutex::new(build_sender_input(
             &runtime.workspaces,
@@ -114,6 +130,7 @@ impl App {
             ctx: cc.egui_ctx.clone(),
             hotkey_manager: hotkey_setup.manager,
             hotkey_registered: hotkey_setup.registered,
+            hotkey_pending,
             hotkey_last: Instant::now(),
             input_rev: 0,
             synced_rev: u64::MAX,
@@ -540,13 +557,7 @@ impl App {
         if self.hotkey_manager.is_none() {
             return;
         }
-        let mut pressed = false;
-        while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
-            if event.state == HotKeyState::Pressed {
-                pressed = true;
-            }
-        }
-        if !pressed {
+        if !self.hotkey_pending.swap(false, Ordering::SeqCst) {
             return;
         }
         if self.hotkey_last.elapsed() < HOTKEY_DEBOUNCE {
