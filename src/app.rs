@@ -15,7 +15,9 @@ use uuid::Uuid;
 use crate::clock;
 use crate::config::{self, ConfigFile, ConfigStore, LoadedConfig, WindowConfig};
 use crate::hotkey;
-use crate::model::{self, CursorConfig, Position, RunState, TextInputMode, Workspace};
+use crate::model::{
+    self, CursorConfig, Position, PostEnterClickMode, RunState, TextInputMode, Workspace,
+};
 use crate::sender::{self, FinishReason, SenderEvent, SenderHandle, SenderInput};
 use crate::single_instance::LockGuard;
 use crate::theme;
@@ -35,9 +37,21 @@ pub enum TextTarget {
 
 #[derive(Clone, Debug)]
 pub enum Dialog {
-    Text { target: TextTarget, value: String },
-    ConfirmDeleteWorkspace { index: usize },
-    ConfirmDeleteMessage { index: usize },
+    Text {
+        target: TextTarget,
+        value: String,
+    },
+    ConfirmDeleteWorkspace {
+        index: usize,
+    },
+    ConfirmDeleteMessage {
+        index: usize,
+    },
+    EditCursor {
+        x: String,
+        y: String,
+        error: Option<String>,
+    },
     Settings,
 }
 
@@ -458,6 +472,31 @@ impl App {
 
     pub fn open_settings(&mut self) {
         self.dialog = Some(Dialog::Settings);
+    }
+
+    pub fn open_edit_cursor(&mut self) {
+        let (x, y) = match self.cursor.saved_position {
+            Some(position) => (position.x.to_string(), position.y.to_string()),
+            None => match read_cursor_position() {
+                Ok(position) => (position.x.to_string(), position.y.to_string()),
+                Err(_) => (String::new(), String::new()),
+            },
+        };
+        self.dialog = Some(Dialog::EditCursor { x, y, error: None });
+    }
+
+    pub fn set_saved_position(&mut self, position: Option<Position>) {
+        match position {
+            Some(position) => self.cursor.saved_position = Some(position),
+            None => {
+                self.cursor.saved_position = None;
+                self.cursor.use_saved_position = false;
+                if self.cursor.post_enter_click_mode == PostEnterClickMode::SavedPosition {
+                    self.cursor.post_enter_click_mode = PostEnterClickMode::None;
+                }
+            }
+        }
+        self.mark_dirty();
     }
 
     pub fn open_folder(&mut self, path: &Path) {

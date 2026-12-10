@@ -245,14 +245,23 @@ fn global_section(ui: &mut egui::Ui, app: &mut App) {
             ),
         );
     });
+    let saved_text = match app.cursor.saved_position {
+        Some(position) => format!("({}, {})", position.x, position.y),
+        None => "未保存".to_owned(),
+    };
+    let mut edit_cursor = false;
     ui.horizontal(|ui| {
         label(ui, "已保存光标");
-        let text = match app.cursor.saved_position {
-            Some(position) => format!("({}, {})", position.x, position.y),
-            None => "未保存".to_owned(),
-        };
-        value(ui, text);
+        value(ui, saved_text);
+        ui.add_space(4.0);
+        edit_cursor = ui
+            .small_button("修改")
+            .on_hover_text("手动输入 X、Y 坐标；两个都留空保存即删除")
+            .clicked();
     });
+    if edit_cursor {
+        app.open_edit_cursor();
+    }
 
     if changed {
         app.mark_dirty();

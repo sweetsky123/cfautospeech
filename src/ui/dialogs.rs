@@ -38,6 +38,7 @@ pub fn show(ctx: &egui::Context, app: &mut App) {
             Some("其全部消息将一并删除。"),
             |app| app.delete_workspace(index),
         ),
+        Dialog::EditCursor { x, y, error } => show_edit_cursor(ctx, app, x, y, error),
         Dialog::Settings => show_settings(ctx, app),
     }
 }
@@ -102,6 +103,147 @@ fn show_text(ctx: &egui::Context, app: &mut App, target: TextTarget, mut value: 
                 app.dialog = Some(Dialog::Text { target, value });
             }
         }
+    }
+}
+
+fn show_edit_cursor(
+    ctx: &egui::Context,
+    app: &mut App,
+    mut x: String,
+    mut y: String,
+    mut error: Option<String>,
+) {
+    let had_saved = app.cursor.saved_position.is_some();
+    let modal = egui::Modal::new(egui::Id::unique("cursor_dialog"))
+        .frame(dialog_frame())
+        .show(ctx, |ui| {
+            ui.set_width(340.0);
+            ui.label(
+                egui::RichText::new("修改光标坐标")
+                    .size(14.0)
+                    .strong()
+                    .color(theme::TEXT_PRIMARY),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new("分别填写 X、Y，不需要输入逗号；两个都留空保存即删除坐标。")
+                    .size(11.0)
+                    .color(theme::TEXT_SECONDARY),
+            );
+            ui.add_space(10.0);
+            let mut edited = false;
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("X")
+                        .size(theme::FONT_SMALL)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                let x_response = ui.add(
+                    egui::TextEdit::singleline(&mut x)
+                        .desired_width(110.0)
+                        .hint_text("0"),
+                );
+                if x_response.changed() {
+                    sanitize_coordinate(&mut x);
+                    edited = true;
+                }
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new("Y")
+                        .size(theme::FONT_SMALL)
+                        .color(theme::TEXT_SECONDARY),
+                );
+                let y_response = ui.add(
+                    egui::TextEdit::singleline(&mut y)
+                        .desired_width(110.0)
+                        .hint_text("0"),
+                );
+                if y_response.changed() {
+                    sanitize_coordinate(&mut y);
+                    edited = true;
+                }
+            });
+            if edited {
+                error = None;
+            }
+            if x.trim().is_empty() && y.trim().is_empty() {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(if had_saved {
+                        "保存后将删除已存坐标"
+                    } else {
+                        "当前没有已存坐标"
+                    })
+                    .size(11.0)
+                    .color(if had_saved {
+                        theme::DANGER
+                    } else {
+                        theme::TEXT_DISABLED
+                    }),
+                );
+            }
+            if let Some(error) = &error {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(error).size(11.0).color(theme::DANGER));
+            }
+            ui.add_space(12.0);
+            let mut action = ModalAction::None;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if widgets::accent_button(ui, "保存", true) {
+                    action = ModalAction::Save;
+                }
+                if ui.button("取消").clicked() {
+                    action = ModalAction::Cancel;
+                }
+            });
+            action
+        });
+    match modal.inner {
+        ModalAction::Save => {
+            let x_text = x.trim();
+            let y_text = y.trim();
+            if x_text.is_empty() && y_text.is_empty() {
+                app.set_saved_position(None);
+            } else if x_text.is_empty() || y_text.is_empty() {
+                app.dialog = Some(Dialog::EditCursor {
+                    x,
+                    y,
+                    error: Some("X 和 Y 都需要填写，或都留空删除坐标".to_owned()),
+                });
+            } else {
+                match (x_text.parse::<i32>(), y_text.parse::<i32>()) {
+                    (Ok(x), Ok(y)) => app.set_saved_position(Some(model::Position { x, y })),
+                    _ => {
+                        app.dialog = Some(Dialog::EditCursor {
+                            x,
+                            y,
+                            error: Some("坐标必须是 32 位整数".to_owned()),
+                        });
+                    }
+                }
+            }
+        }
+        ModalAction::Cancel => {}
+        ModalAction::Confirm | ModalAction::None => {
+            if !modal.should_close() {
+                app.dialog = Some(Dialog::EditCursor { x, y, error });
+            }
+        }
+    }
+}
+
+fn sanitize_coordinate(value: &mut String) {
+    let mut result = String::with_capacity(value.len());
+    for (index, character) in value.chars().enumerate() {
+        if character.is_ascii_digit() || (index == 0 && character == '-') {
+            result.push(character);
+        }
+    }
+    if result.chars().count() > 11 {
+        result = result.chars().take(11).collect();
+    }
+    if &result != value {
+        *value = result;
     }
 }
 

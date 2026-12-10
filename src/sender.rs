@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use arboard::Clipboard;
 use eframe::egui;
-use enigo::{Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
+use enigo::{Button, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 use uuid::Uuid;
 
 use crate::model::{Position, PostEnterClickMode, SendMode, TextInputMode};
@@ -467,7 +467,7 @@ impl Runner {
     fn press_ctrl_v(&mut self) -> Result<(), String> {
         #[cfg(windows)]
         {
-            windows_key::ctrl_v();
+            windows_input::ctrl_v();
             Ok(())
         }
         #[cfg(not(windows))]
@@ -487,12 +487,10 @@ impl Runner {
         for step in 1..=steps {
             let x = current_x + delta_x * step / steps;
             let y = current_y + delta_y * step / steps;
-            self.enigo
-                .move_mouse(x, y, Coordinate::Abs)
-                .map_err(|error| {
-                    tracing::error!(error = %error, "mouse_move_failed");
-                    "鼠标移动失败".to_owned()
-                })?;
+            if !windows_input::set_cursor_pos(x, y) {
+                tracing::error!(x, y, "mouse_move_failed");
+                return Err("鼠标移动失败".to_owned());
+            }
             std::thread::sleep(Duration::from_millis(8));
         }
         Ok(())
@@ -516,7 +514,7 @@ impl Runner {
 }
 
 #[cfg(windows)]
-mod windows_key {
+mod windows_input {
     const VK_CONTROL: u8 = 0x11;
     const VK_V: u8 = 0x56;
     const KEYEVENTF_KEYUP: u32 = 0x0002;
@@ -524,6 +522,15 @@ mod windows_key {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn keybd_event(vk: u8, scan: u8, flags: u32, extra_info: usize);
+        fn SetCursorPos(x: i32, y: i32) -> i32;
+    }
+
+    /// Moves the cursor in virtual-screen coordinates, including secondary
+    /// monitors. `SendInput` absolute coordinates are limited to the primary
+    /// display, so use the dedicated Win32 call instead.
+    pub fn set_cursor_pos(x: i32, y: i32) -> bool {
+        // SAFETY: `SetCursorPos` has no pointer arguments.
+        unsafe { SetCursorPos(x, y) != 0 }
     }
 
     /// Sends Ctrl+V with the legacy `keybd_event` API, which is more reliable
