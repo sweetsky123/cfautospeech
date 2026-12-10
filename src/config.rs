@@ -75,6 +75,8 @@ pub struct CursorConfigFile {
     pub capture_on_start: bool,
     pub use_saved_position: bool,
     pub click_delay_ms: u32,
+    #[serde(default)]
+    pub click_before_enter: bool,
     pub post_enter_click_mode: model::PostEnterClickMode,
 }
 
@@ -86,6 +88,7 @@ impl Default for CursorConfigFile {
             capture_on_start: false,
             use_saved_position: false,
             click_delay_ms: 100,
+            click_before_enter: false,
             post_enter_click_mode: model::PostEnterClickMode::None,
         }
     }
@@ -107,6 +110,8 @@ pub struct WorkspaceSettingsFile {
     pub loop_continuously: bool,
     pub interval_ms: u32,
     pub enter_delay_ms: u32,
+    #[serde(default)]
+    pub typing_interval_ms: u32,
 }
 
 impl Default for WorkspaceSettingsFile {
@@ -116,6 +121,7 @@ impl Default for WorkspaceSettingsFile {
             loop_continuously: true,
             interval_ms: 1200,
             enter_delay_ms: 80,
+            typing_interval_ms: 0,
         }
     }
 }
@@ -176,6 +182,7 @@ impl From<WorkspaceSettingsFile> for WorkspaceSettings {
             loop_continuously: file.loop_continuously,
             interval_ms: file.interval_ms,
             enter_delay_ms: file.enter_delay_ms,
+            typing_interval_ms: file.typing_interval_ms,
         }
     }
 }
@@ -203,6 +210,7 @@ impl From<CursorConfigFile> for CursorConfig {
             capture_on_start: file.capture_on_start,
             use_saved_position: file.use_saved_position,
             click_delay_ms: file.click_delay_ms,
+            click_before_enter: file.click_before_enter,
             post_enter_click_mode: file.post_enter_click_mode,
         }
     }
@@ -228,6 +236,7 @@ impl From<&WorkspaceSettings> for WorkspaceSettingsFile {
             loop_continuously: settings.loop_continuously,
             interval_ms: settings.interval_ms,
             enter_delay_ms: settings.enter_delay_ms,
+            typing_interval_ms: settings.typing_interval_ms,
         }
     }
 }
@@ -252,6 +261,7 @@ impl From<&CursorConfig> for CursorConfigFile {
             capture_on_start: config.capture_on_start,
             use_saved_position: config.use_saved_position,
             click_delay_ms: config.click_delay_ms,
+            click_before_enter: config.click_before_enter,
             post_enter_click_mode: config.post_enter_click_mode,
         }
     }
@@ -356,6 +366,7 @@ fn sanitize(mut config: ConfigFile) -> ConfigFile {
     for workspace in &mut config.workspaces {
         workspace.settings.interval_ms = workspace.settings.interval_ms.min(60000);
         workspace.settings.enter_delay_ms = workspace.settings.enter_delay_ms.min(60000);
+        workspace.settings.typing_interval_ms = workspace.settings.typing_interval_ms.min(5000);
         for message in &mut workspace.messages {
             message.text = model::truncate_text(std::mem::take(&mut message.text));
         }

@@ -65,6 +65,7 @@ pub struct WorkspaceSettings {
     pub loop_continuously: bool,
     pub interval_ms: u32,
     pub enter_delay_ms: u32,
+    pub typing_interval_ms: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -83,6 +84,7 @@ pub struct CursorConfig {
     pub capture_on_start: bool,
     pub use_saved_position: bool,
     pub click_delay_ms: u32,
+    pub click_before_enter: bool,
     pub post_enter_click_mode: PostEnterClickMode,
 }
 
@@ -92,6 +94,7 @@ pub fn default_settings() -> WorkspaceSettings {
         loop_continuously: true,
         interval_ms: 1200,
         enter_delay_ms: 80,
+        typing_interval_ms: 0,
     }
 }
 

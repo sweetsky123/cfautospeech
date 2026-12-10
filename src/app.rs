@@ -832,11 +832,13 @@ fn build_sender_input(
             loop_continuously: workspace.settings.loop_continuously,
             interval_ms: workspace.settings.interval_ms,
             enter_delay_ms: workspace.settings.enter_delay_ms,
+            typing_interval_ms: workspace.settings.typing_interval_ms,
         },
         cursor: sender::CursorInput {
             saved_position: cursor.saved_position,
             use_saved_position: cursor.use_saved_position,
             click_delay_ms: cursor.click_delay_ms,
+            click_before_enter: cursor.click_before_enter,
             post_enter_click_mode: cursor.post_enter_click_mode,
         },
         master_enabled,

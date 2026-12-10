@@ -25,6 +25,7 @@ pub struct SettingsInput {
     pub loop_continuously: bool,
     pub interval_ms: u32,
     pub enter_delay_ms: u32,
+    pub typing_interval_ms: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -32,6 +33,7 @@ pub struct CursorInput {
     pub saved_position: Option<Position>,
     pub use_saved_position: bool,
     pub click_delay_ms: u32,
+    pub click_before_enter: bool,
     pub post_enter_click_mode: PostEnterClickMode,
 }
 
@@ -232,7 +234,12 @@ impl Runner {
             let message = &input.messages[index];
             let message_id = message.id;
             let text = message.text.clone();
-            match self.send_one(&text, &input.cursor, input.settings.enter_delay_ms)? {
+            match self.send_one(
+                &text,
+                &input.cursor,
+                input.settings.enter_delay_ms,
+                input.settings.typing_interval_ms,
+            )? {
                 SendOutcome::Sent => {}
                 SendOutcome::Stopped => return Ok(FinishReason::Stopped),
                 SendOutcome::Corner => return Ok(FinishReason::CornerStop),
@@ -294,7 +301,12 @@ impl Runner {
                     continue;
                 };
                 let text = message.text.clone();
-                match self.send_one(&text, &latest.cursor, latest.settings.enter_delay_ms)? {
+                match self.send_one(
+                    &text,
+                    &latest.cursor,
+                    latest.settings.enter_delay_ms,
+                    latest.settings.typing_interval_ms,
+                )? {
                     SendOutcome::Sent => {}
                     SendOutcome::Stopped => return Ok(FinishReason::Stopped),
                     SendOutcome::Corner => return Ok(FinishReason::CornerStop),
@@ -336,6 +348,7 @@ impl Runner {
         text: &str,
         cursor: &CursorInput,
         enter_delay_ms: u32,
+        typing_interval_ms: u32,
     ) -> Result<SendOutcome, String> {
         if cursor.use_saved_position {
             if let Some(position) = cursor.saved_position {
@@ -348,10 +361,36 @@ impl Runner {
                 }
             }
         }
-        self.enigo.text(text).map_err(|error| {
-            tracing::error!(error = %error, "text_input_failed");
-            "键盘输入失败".to_owned()
-        })?;
+        if typing_interval_ms == 0 {
+            self.enigo.text(text).map_err(|error| {
+                tracing::error!(error = %error, "text_input_failed");
+                "键盘输入失败".to_owned()
+            })?;
+        } else {
+            let interval = Duration::from_millis(u64::from(typing_interval_ms));
+            for character in text.chars() {
+                if self.stopped() {
+                    return Ok(SendOutcome::Stopped);
+                }
+                self.enigo.text(&character.to_string()).map_err(|error| {
+                    tracing::error!(error = %error, "text_input_failed");
+                    "键盘输入失败".to_owned()
+                })?;
+                match self.wait(interval) {
+                    WaitOutcome::Elapsed => {}
+                    WaitOutcome::Stopped => return Ok(SendOutcome::Stopped),
+                    WaitOutcome::Corner => return Ok(SendOutcome::Corner),
+                }
+            }
+        }
+        if cursor.click_before_enter {
+            self.click()?;
+            match self.wait(Duration::from_millis(u64::from(cursor.click_delay_ms))) {
+                WaitOutcome::Elapsed => {}
+                WaitOutcome::Stopped => return Ok(SendOutcome::Stopped),
+                WaitOutcome::Corner => return Ok(SendOutcome::Corner),
+            }
+        }
         match self.wait(Duration::from_millis(u64::from(enter_delay_ms))) {
             WaitOutcome::Elapsed => {}
             WaitOutcome::Stopped => return Ok(SendOutcome::Stopped),

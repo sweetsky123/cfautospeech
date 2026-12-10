@@ -106,6 +106,19 @@ fn workspace_section(ui: &mut egui::Ui, app: &mut App) {
                     unit(ui, "ms");
                 });
                 ui.end_row();
+
+                label(ui, "打字间隔");
+                ui.horizontal(|ui| {
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut workspace.settings.typing_interval_ms)
+                                .range(0..=5000)
+                                .speed(5),
+                        )
+                        .changed();
+                    unit(ui, "ms");
+                });
+                ui.end_row();
             });
         if changed {
             workspace.updated_at = clock::now_rfc3339();
@@ -187,6 +200,14 @@ fn global_section(ui: &mut egui::Ui, app: &mut App) {
             )
             .changed();
     });
+    changed |= ui
+        .checkbox(&mut app.cursor.click_before_enter, "输入完成后点击鼠标左键")
+        .changed();
+    ui.label(
+        egui::RichText::new("在按下回车前，于当前位置点击")
+            .size(11.0)
+            .color(theme::TEXT_DISABLED),
+    );
     ui.add_space(8.0);
 
     ui.horizontal(|ui| {

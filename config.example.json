@@ -19,6 +19,7 @@
     "capture_on_start": false,
     "use_saved_position": false,
     "click_delay_ms": 100,
+    "click_before_enter": false,
     "post_enter_click_mode": "none"
   },
   "workspaces": [
@@ -31,7 +32,8 @@
         "send_mode": "sequential",
         "loop_continuously": true,
         "interval_ms": 1200,
-        "enter_delay_ms": 80
+        "enter_delay_ms": 80,
+        "typing_interval_ms": 20
       },
       "messages": [
         {
