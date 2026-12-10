@@ -226,10 +226,43 @@ fn row(ui: &mut egui::Ui, workspace: &Workspace, index: usize, actions: &mut Vec
         egui::WidgetInfo::labeled(egui::Role::ListItem, true, format!("消息 {}", index + 1))
     });
 
+    let clear_rect = egui::Rect::from_min_size(
+        egui::pos2(columns.sent.left() + 2.0, rect.top()),
+        egui::vec2(30.0, rect.height()),
+    );
+    let clear_response = ui.interact(
+        clear_rect,
+        ui.scope_id().with(("message_clear", index)),
+        egui::Sense::click(),
+    );
+    if sent_count > 0
+        && (clear_response.clicked() || widgets::keyboard_activated(ui, &clear_response))
+    {
+        actions.push(MessageAction::ClearCounts(index));
+    }
+    clear_response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::Role::Button,
+            sent_count > 0,
+            format!("清零第 {} 条已发次数", index + 1),
+        )
+    });
+    let clear_response = if sent_count > 0 {
+        clear_response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("清零该条已发次数")
+    } else {
+        clear_response.on_hover_text("已发次数为 0")
+    };
+
     let press_in_controls = ui
         .ctx()
         .input(|input| input.pointer.press_origin())
-        .map(|position| columns.ops.contains(position) || columns.status.contains(position))
+        .map(|position| {
+            columns.ops.contains(position)
+                || columns.status.contains(position)
+                || clear_rect.contains(position)
+        })
         .unwrap_or(false);
     if !press_in_controls {
         response.dnd_set_drag_payload(MessageDrag(index));
@@ -357,6 +390,19 @@ fn row(ui: &mut egui::Ui, workspace: &Workspace, index: usize, actions: &mut Vec
         text_color,
     );
 
+    painter.text(
+        egui::pos2(clear_rect.left() + 2.0, clear_rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        "清零",
+        egui::FontId::proportional(10.0),
+        if sent_count == 0 {
+            theme::TEXT_DISABLED
+        } else if clear_response.hovered() {
+            theme::TEXT_PRIMARY
+        } else {
+            theme::TEXT_SECONDARY
+        },
+    );
     painter.text(
         egui::pos2(columns.sent.right() - 8.0, columns.sent.center().y),
         egui::Align2::RIGHT_CENTER,

@@ -3,6 +3,8 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 const STALE_AFTER: Duration = Duration::from_secs(30);
@@ -15,6 +17,7 @@ pub enum LockOutcome {
 
 pub struct LockGuard {
     path: PathBuf,
+    stop_heartbeat: Arc<AtomicBool>,
 }
 
 impl LockGuard {
@@ -25,16 +28,12 @@ impl LockGuard {
             }
         }
         match create_lock(path) {
-            Ok(()) => LockOutcome::Acquired(LockGuard {
-                path: path.to_path_buf(),
-            }),
+            Ok(()) => LockOutcome::Acquired(LockGuard::new(path)),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 if is_stale(path) {
                     let _ = fs::remove_file(path);
                     match create_lock(path) {
-                        Ok(()) => LockOutcome::Acquired(LockGuard {
-                            path: path.to_path_buf(),
-                        }),
+                        Ok(()) => LockOutcome::Acquired(LockGuard::new(path)),
                         Err(second) => LockOutcome::Unavailable(second.to_string()),
                     }
                 } else {
@@ -45,15 +44,43 @@ impl LockGuard {
         }
     }
 
-    pub fn touch(&self) {
-        if let Ok(file) = File::open(&self.path) {
-            let _ = file.set_modified(SystemTime::now());
+    fn new(path: &Path) -> Self {
+        let guard = Self {
+            path: path.to_path_buf(),
+            stop_heartbeat: Arc::new(AtomicBool::new(false)),
+        };
+        guard.start_heartbeat();
+        guard
+    }
+
+    fn start_heartbeat(&self) {
+        let path = self.path.clone();
+        let stop = Arc::clone(&self.stop_heartbeat);
+        if let Err(error) = std::thread::Builder::new()
+            .name("lock-heartbeat".to_owned())
+            .spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_secs(5));
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    match File::open(&path) {
+                        Ok(file) => {
+                            let _ = file.set_modified(SystemTime::now());
+                        }
+                        Err(_) => break,
+                    }
+                }
+            })
+        {
+            tracing::warn!(error = %error, "lock_heartbeat_spawn_failed");
         }
     }
 }
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
+        self.stop_heartbeat.store(true, Ordering::Relaxed);
         let _ = fs::remove_file(&self.path);
     }
 }

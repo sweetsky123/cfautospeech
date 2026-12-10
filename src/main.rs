@@ -1,6 +1,6 @@
 //! 程序入口。日志、单实例锁、配置在窗口创建前完成初始化。
 
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![windows_subsystem = "windows"]
 
 mod app;
 mod clock;
@@ -24,7 +24,10 @@ fn main() -> anyhow::Result<()> {
     let lock = match single_instance::LockGuard::acquire(&paths.lock_path) {
         single_instance::LockOutcome::Acquired(guard) => Some(guard),
         single_instance::LockOutcome::AlreadyRunning => {
-            return run_blocked_window();
+            if !focus_existing_window() {
+                show_already_running_message();
+            }
+            return Ok(());
         }
         single_instance::LockOutcome::Unavailable(error) => {
             tracing::warn!(error = %error, "single_instance_unavailable");
@@ -72,52 +75,63 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn run_blocked_window() -> anyhow::Result<()> {
-    struct BlockedApp;
+#[cfg(windows)]
+fn wide_string(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
 
-    impl eframe::App for BlockedApp {
-        fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.fill(theme::BACKGROUND))
-                .show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(28.0);
-                        ui.label(
-                            egui::RichText::new("程序已在运行")
-                                .size(16.0)
-                                .color(theme::TEXT_PRIMARY),
-                        );
-                        ui.add_space(8.0);
-                        ui.label(
-                            egui::RichText::new("请关闭已打开的窗口后再启动。")
-                                .size(12.0)
-                                .color(theme::TEXT_SECONDARY),
-                        );
-                        ui.add_space(16.0);
-                        if ui.button("关闭").clicked() {
-                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                    });
-                });
-        }
+/// Brings the already running instance to the foreground instead of showing
+/// a second, confusing window.
+#[cfg(windows)]
+fn focus_existing_window() -> bool {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowW(class_name: *const u16, window_name: *const u16) -> isize;
+        fn ShowWindow(window: isize, command: i32) -> i32;
+        fn SetForegroundWindow(window: isize) -> i32;
     }
 
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(WINDOW_TITLE)
-            .with_inner_size([380.0, 160.0])
-            .with_resizable(false),
-        ..Default::default()
-    };
-
-    eframe::run_native(
-        APP_NAME,
-        options,
-        Box::new(|cc| {
-            theme::apply(&cc.egui_ctx);
-            Ok(Box::new(BlockedApp))
-        }),
-    )
-    .map_err(|error| anyhow::anyhow!("窗口创建失败：{error}"))?;
-    Ok(())
+    const SW_RESTORE: i32 = 9;
+    let title = wide_string(WINDOW_TITLE);
+    // SAFETY: The title pointer is a valid NUL-terminated UTF-16 string.
+    unsafe {
+        let window = FindWindowW(std::ptr::null(), title.as_ptr());
+        if window == 0 {
+            return false;
+        }
+        ShowWindow(window, SW_RESTORE);
+        SetForegroundWindow(window);
+        true
+    }
 }
+
+#[cfg(windows)]
+fn show_already_running_message() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(window: isize, text: *const u16, caption: *const u16, flags: u32) -> i32;
+    }
+
+    const MB_OK: u32 = 0x0000_0000;
+    const MB_ICONINFORMATION: u32 = 0x0000_0040;
+    let text =
+        wide_string("程序已在运行，但未找到窗口。请关闭已有实例，或删除 config/lock 后重试。");
+    let caption = wide_string(WINDOW_TITLE);
+    // SAFETY: Both pointers are valid NUL-terminated UTF-16 strings.
+    unsafe {
+        MessageBoxW(
+            0,
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn focus_existing_window() -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn show_already_running_message() {}

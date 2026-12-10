@@ -27,8 +27,8 @@ pub enum PostEnterClickMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TextInputMode {
-    #[default]
     Keyboard,
+    #[default]
     Clipboard,
 }
 
@@ -100,8 +100,8 @@ pub fn default_settings() -> WorkspaceSettings {
     WorkspaceSettings {
         send_mode: SendMode::Sequential,
         loop_continuously: true,
-        interval_ms: 1200,
-        enter_delay_ms: 80,
+        interval_ms: 2000,
+        enter_delay_ms: 200,
         typing_interval_ms: 0,
     }
 }

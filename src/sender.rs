@@ -120,9 +120,10 @@ fn run(
         ctx,
         rng: Rng(seed | 1),
     };
-    // Wait for the global-hotkey modifiers to be released so the first
-    // synthetic keystroke is not swallowed by the hotkey itself.
-    let _ = runner.wait(Duration::from_millis(120));
+    // Give the hotkey modifiers time to be released before the first
+    // synthetic keystroke, otherwise the hotkey's Ctrl-up can cancel a
+    // clipboard paste.
+    let _ = runner.wait(Duration::from_millis(200));
     let mode = runner.input().settings.send_mode;
     let result = match mode {
         SendMode::Sequential => runner.sequential(),
@@ -453,6 +454,11 @@ impl Runner {
                 return Ok(SendOutcome::Corner);
             }
         }
+        #[cfg(windows)]
+        {
+            let (title, process_id) = windows_input::foreground_window();
+            tracing::debug!(title = %title, process_id, "clipboard_paste_target");
+        }
         let paste_result = self.press_ctrl_v();
         let outcome = self.wait(Duration::from_millis(200));
         restore_clipboard(&mut clipboard, previous);
@@ -523,6 +529,28 @@ mod windows_input {
     unsafe extern "system" {
         fn keybd_event(vk: u8, scan: u8, flags: u32, extra_info: usize);
         fn SetCursorPos(x: i32, y: i32) -> i32;
+        fn GetForegroundWindow() -> isize;
+        fn GetWindowTextW(window: isize, buffer: *mut u16, max_count: i32) -> i32;
+        fn GetWindowThreadProcessId(window: isize, process_id: *mut u32) -> u32;
+    }
+
+    /// Returns the title and process id of the current foreground window.
+    pub fn foreground_window() -> (String, u32) {
+        let mut buffer = [0u16; 256];
+        let mut process_id = 0u32;
+        // SAFETY: The handle comes from the system and the buffers are valid.
+        unsafe {
+            let window = GetForegroundWindow();
+            if window == 0 {
+                return (String::new(), 0);
+            }
+            GetWindowThreadProcessId(window, &mut process_id);
+            let length = GetWindowTextW(window, buffer.as_mut_ptr(), buffer.len() as i32);
+            (
+                String::from_utf16_lossy(&buffer[..length.max(0) as usize]),
+                process_id,
+            )
+        }
     }
 
     /// Moves the cursor in virtual-screen coordinates, including secondary

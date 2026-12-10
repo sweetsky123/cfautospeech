@@ -24,7 +24,6 @@ use crate::theme;
 use crate::ui;
 
 const SAVE_THROTTLE: Duration = Duration::from_millis(300);
-const LOCK_TOUCH_INTERVAL: Duration = Duration::from_secs(5);
 const HOTKEY_DEBOUNCE: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,8 +83,7 @@ pub struct App {
     store: ConfigStore,
     dirty: bool,
     last_save: Instant,
-    last_lock_touch: Instant,
-    lock: Option<LockGuard>,
+    _lock: Option<LockGuard>,
 }
 
 impl App {
@@ -107,7 +105,8 @@ impl App {
                 .name("hotkey-listener".to_owned())
                 .spawn(move || {
                     while let Ok(event) = GlobalHotKeyEvent::receiver().recv() {
-                        if event.state == HotKeyState::Released {
+                        tracing::info!(state = ?event.state, id = event.id, "hotkey_event");
+                        if event.state == HotKeyState::Pressed {
                             pending.store(true, Ordering::SeqCst);
                             wake_ctx.request_repaint();
                         }
@@ -157,8 +156,7 @@ impl App {
             store,
             dirty: loaded.needs_save,
             last_save: Instant::now(),
-            last_lock_touch: Instant::now(),
-            lock,
+            _lock: lock,
         }
     }
 
@@ -615,19 +613,6 @@ impl App {
         });
     }
 
-    fn touch_lock(&mut self, ctx: &egui::Context) {
-        if self.lock.is_none() {
-            return;
-        }
-        if self.last_lock_touch.elapsed() >= LOCK_TOUCH_INTERVAL {
-            if let Some(lock) = &self.lock {
-                lock.touch();
-            }
-            self.last_lock_touch = Instant::now();
-        }
-        ctx.request_repaint_after(LOCK_TOUCH_INTERVAL);
-    }
-
     fn poll_hotkey(&mut self) {
         if self.hotkey_manager.is_none() {
             return;
@@ -853,11 +838,16 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.update_window_state(ui.ctx());
-        self.touch_lock(ui.ctx());
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // This is also called while the window is minimized or hidden, which
+        // keeps global hotkeys and sender events working in the background.
         self.poll_hotkey();
         self.poll_sender_events();
+        self.autosave(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.update_window_state(ui.ctx());
         self.capture_hotkey_input(ui.ctx());
         self.sync_sender_input();
         if !self.master_enabled {
@@ -872,7 +862,6 @@ impl eframe::App for App {
         if self.sender.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
-        self.autosave(ui.ctx());
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

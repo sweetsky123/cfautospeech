@@ -127,8 +127,8 @@ impl Default for WorkspaceSettingsFile {
         Self {
             send_mode: model::SendMode::Sequential,
             loop_continuously: true,
-            interval_ms: 1200,
-            enter_delay_ms: 80,
+            interval_ms: 2000,
+            enter_delay_ms: 200,
             typing_interval_ms: 0,
         }
     }
@@ -294,7 +294,7 @@ pub fn default_config() -> ConfigFile {
         hotkey: "Ctrl+Alt+S".to_owned(),
         master_enabled: true,
         logging_enabled: true,
-        text_input_mode: model::TextInputMode::Keyboard,
+        text_input_mode: model::TextInputMode::Clipboard,
         window: WindowConfig::default(),
         cursor: CursorConfigFile::default(),
         workspaces: vec![workspace],
