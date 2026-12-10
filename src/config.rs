@@ -14,6 +14,10 @@ use crate::model::{self, CursorConfig, Message, Position, Workspace, WorkspaceSe
 pub const CONFIG_VERSION: u32 = 1;
 pub const MAX_CONFIG_BYTES: u64 = 10 * 1024 * 1024;
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug)]
 pub struct Paths {
     pub config_path: PathBuf,
@@ -42,6 +46,8 @@ pub struct ConfigFile {
     pub active_workspace_id: Uuid,
     pub hotkey: String,
     pub master_enabled: bool,
+    #[serde(default = "default_true")]
+    pub logging_enabled: bool,
     #[serde(default)]
     pub text_input_mode: model::TextInputMode,
     pub window: WindowConfig,
@@ -142,6 +148,7 @@ pub struct RuntimeConfig {
     pub active_workspace: usize,
     pub master_enabled: bool,
     pub hotkey: String,
+    pub logging_enabled: bool,
     pub text_input_mode: model::TextInputMode,
     pub cursor: CursorConfig,
     pub window: WindowConfig,
@@ -159,6 +166,7 @@ impl ConfigFile {
             active_workspace,
             master_enabled: self.master_enabled,
             hotkey: self.hotkey,
+            logging_enabled: self.logging_enabled,
             text_input_mode: self.text_input_mode,
             cursor: CursorConfig::from(self.cursor),
             window: self.window,
@@ -285,6 +293,7 @@ pub fn default_config() -> ConfigFile {
         active_workspace_id: workspace.id,
         hotkey: "Ctrl+Alt+S".to_owned(),
         master_enabled: true,
+        logging_enabled: true,
         text_input_mode: model::TextInputMode::Keyboard,
         window: WindowConfig::default(),
         cursor: CursorConfigFile::default(),

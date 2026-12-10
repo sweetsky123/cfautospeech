@@ -25,6 +25,8 @@ enum MessageAction {
     Toggle(usize),
     Edit(usize),
     Duplicate(usize),
+    ClearCounts(usize),
+    ClearAllCounts,
     RequestDelete(usize),
     MoveUp(usize),
     MoveDown(usize),
@@ -271,6 +273,13 @@ fn row(ui: &mut egui::Ui, workspace: &Workspace, index: usize, actions: &mut Vec
             ui.close();
         }
         if ui
+            .add_enabled(sent_count > 0, egui::Button::new("清零已发次数"))
+            .clicked()
+        {
+            actions.push(MessageAction::ClearCounts(index));
+            ui.close();
+        }
+        if ui
             .add_enabled(index > 0, egui::Button::new("上移"))
             .clicked()
         {
@@ -417,32 +426,71 @@ fn empty_state(ui: &mut egui::Ui) {
 }
 
 fn footer(ui: &mut egui::Ui, actions: &mut Vec<MessageAction>) {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::hover());
+    let new_rect = egui::Rect::from_min_max(
+        rect.left_top(),
+        egui::pos2(rect.left() + 160.0, rect.bottom()),
+    );
+    let clear_rect = egui::Rect::from_min_max(
+        egui::pos2(rect.right() - 116.0, rect.top()),
+        rect.right_bottom(),
+    );
+    let new_response = ui.interact(
+        new_rect,
+        ui.scope_id().with("footer_new"),
+        egui::Sense::click(),
+    );
+    let clear_response = ui.interact(
+        clear_rect,
+        ui.scope_id().with("footer_clear"),
+        egui::Sense::click(),
+    );
+    let hovered = new_response.hovered() || clear_response.hovered();
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         painter.line_segment(
             [rect.left_top(), rect.right_top()],
             egui::Stroke::new(1.0, theme::BORDER_STRONG),
         );
-        if response.hovered() {
+        if hovered {
             painter.rect_filled(rect, egui::CornerRadius::ZERO, theme::ROW_HOVER);
         }
+        let font = egui::FontId::proportional(theme::FONT_BODY);
         painter.text(
             egui::pos2(rect.left() + 12.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             "+ 新建消息",
-            egui::FontId::proportional(theme::FONT_BODY),
-            if response.hovered() {
+            font.clone(),
+            if new_response.hovered() {
+                theme::TEXT_PRIMARY
+            } else {
+                theme::TEXT_SECONDARY
+            },
+        );
+        painter.text(
+            egui::pos2(rect.right() - 12.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            "清零全部次数",
+            font,
+            if clear_response.hovered() {
                 theme::TEXT_PRIMARY
             } else {
                 theme::TEXT_SECONDARY
             },
         );
     }
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "新建消息"));
-    if response.clicked() || widgets::keyboard_activated(ui, &response) {
+    new_response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "新建消息"));
+    clear_response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "清零全部次数"));
+    let clear_response = clear_response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("清零当前工作区全部消息的已发次数");
+    if new_response.clicked() || widgets::keyboard_activated(ui, &new_response) {
         actions.push(MessageAction::OpenNew);
+    }
+    if clear_response.clicked() || widgets::keyboard_activated(ui, &clear_response) {
+        actions.push(MessageAction::ClearAllCounts);
     }
 }
 
@@ -452,6 +500,8 @@ fn apply_actions(app: &mut App, actions: Vec<MessageAction>) {
             MessageAction::Toggle(index) => app.toggle_message(index),
             MessageAction::Edit(index) => app.open_edit_message(index),
             MessageAction::Duplicate(index) => app.duplicate_message(index),
+            MessageAction::ClearCounts(index) => app.clear_sent_count(index),
+            MessageAction::ClearAllCounts => app.clear_all_sent_counts(),
             MessageAction::RequestDelete(index) => app.request_delete_message(index),
             MessageAction::MoveUp(index) => {
                 if index > 0 {

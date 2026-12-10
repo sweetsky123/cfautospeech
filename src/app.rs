@@ -46,6 +46,7 @@ pub struct App {
     pub active_workspace: usize,
     pub master_enabled: bool,
     pub hotkey_text: String,
+    pub logging_enabled: bool,
     pub text_input_mode: TextInputMode,
     pub run_state: RunState,
     pub cursor: CursorConfig,
@@ -118,6 +119,7 @@ impl App {
             active_workspace: runtime.active_workspace,
             master_enabled: runtime.master_enabled,
             hotkey_text: runtime.hotkey,
+            logging_enabled: runtime.logging_enabled,
             text_input_mode: runtime.text_input_mode,
             run_state: RunState::Idle,
             cursor: runtime.cursor,
@@ -386,6 +388,34 @@ impl App {
         self.mark_dirty();
     }
 
+    pub fn clear_sent_count(&mut self, index: usize) {
+        let workspace = self.workspace_mut();
+        let Some(message) = workspace.messages.get_mut(index) else {
+            return;
+        };
+        if message.sent_count == 0 && message.last_sent_at.is_none() {
+            return;
+        }
+        message.sent_count = 0;
+        message.last_sent_at = None;
+        workspace.updated_at = clock::now_rfc3339();
+        self.mark_dirty();
+    }
+
+    pub fn clear_all_sent_counts(&mut self) {
+        let workspace = self.workspace_mut();
+        let mut changed = false;
+        for message in &mut workspace.messages {
+            changed |= message.sent_count != 0 || message.last_sent_at.is_some();
+            message.sent_count = 0;
+            message.last_sent_at = None;
+        }
+        if changed {
+            workspace.updated_at = clock::now_rfc3339();
+            self.mark_dirty();
+        }
+    }
+
     // to 是插入位置，范围 0..=len。
     pub fn move_message(&mut self, from: usize, to: usize) {
         let workspace = self.workspace_mut();
@@ -485,6 +515,7 @@ impl App {
             active_workspace_id: self.workspaces[self.active_workspace].id,
             hotkey: self.hotkey_text.clone(),
             master_enabled: self.master_enabled,
+            logging_enabled: self.logging_enabled,
             text_input_mode: self.text_input_mode,
             window: self.window.clone(),
             cursor: (&self.cursor).into(),

@@ -156,6 +156,15 @@ fn show_settings(ctx: &egui::Context, app: &mut App) {
                     .size(11.0)
                     .color(theme::TEXT_PRIMARY),
             );
+            ui.add_space(10.0);
+            if ui.checkbox(&mut app.logging_enabled, "记录日志").changed() {
+                app.mark_dirty();
+            }
+            ui.label(
+                egui::RichText::new("关闭后重启程序生效，已有日志不会删除")
+                    .size(11.0)
+                    .color(theme::TEXT_DISABLED),
+            );
             ui.add_space(12.0);
             let mut action = SettingsAction::None;
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

@@ -15,10 +15,11 @@ mod ui;
 
 use eframe::egui;
 
+const APP_NAME: &str = "自动发言工具";
+const WINDOW_TITLE: &str = "自动发言工具 Author: 花眠月静";
+
 fn main() -> anyhow::Result<()> {
     let paths = config::Paths::discover()?;
-    let _log_guard = logging::init(&paths.logs_dir);
-    tracing::info!(config = %paths.config_path.display(), "startup");
 
     let lock = match single_instance::LockGuard::acquire(&paths.lock_path) {
         single_instance::LockOutcome::Acquired(guard) => Some(guard),
@@ -32,12 +33,22 @@ fn main() -> anyhow::Result<()> {
     };
 
     let loaded = config::load(&paths.config_path);
+    let _log_guard = if loaded.config.logging_enabled {
+        logging::init(&paths.logs_dir)
+    } else {
+        None
+    };
+    tracing::info!(config = %paths.config_path.display(), "startup");
+    if let Some(hint) = &loaded.hint {
+        tracing::warn!(hint = %hint, "config_load_hint");
+    }
+
     let window = loaded.config.window.clone();
     let store = config::ConfigStore::new(paths.config_path.clone());
     let logs_dir = paths.logs_dir.clone();
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("自动发言工具")
+        .with_title(WINDOW_TITLE)
         .with_inner_size([window.width, window.height])
         .with_min_inner_size([1024.0, 640.0])
         .with_resizable(true)
@@ -52,7 +63,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     eframe::run_native(
-        "自动发言工具",
+        APP_NAME,
         options,
         Box::new(move |cc| Ok(Box::new(app::App::new(cc, loaded, store, lock, logs_dir)))),
     )
@@ -93,14 +104,14 @@ fn run_blocked_window() -> anyhow::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("自动发言工具")
+            .with_title(WINDOW_TITLE)
             .with_inner_size([380.0, 160.0])
             .with_resizable(false),
         ..Default::default()
     };
 
     eframe::run_native(
-        "自动发言工具",
+        APP_NAME,
         options,
         Box::new(|cc| {
             theme::apply(&cc.egui_ctx);
