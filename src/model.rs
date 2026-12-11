@@ -74,6 +74,8 @@ pub struct WorkspaceSettings {
     pub interval_ms: u32,
     pub enter_delay_ms: u32,
     pub typing_interval_ms: u32,
+    pub random_suffix_enabled: bool,
+    pub random_suffix_count: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -103,6 +105,8 @@ pub fn default_settings() -> WorkspaceSettings {
         interval_ms: 2000,
         enter_delay_ms: 200,
         typing_interval_ms: 0,
+        random_suffix_enabled: false,
+        random_suffix_count: 3,
     }
 }
 

@@ -119,6 +119,24 @@ fn workspace_section(ui: &mut egui::Ui, app: &mut App) {
                     unit(ui, "ms");
                 });
                 ui.end_row();
+
+                label(ui, "随机后缀");
+                ui.horizontal(|ui| {
+                    changed |= ui
+                        .checkbox(&mut workspace.settings.random_suffix_enabled, "启用")
+                        .on_hover_text("每次发送在消息原文后随机追加字符，连续两次不同")
+                        .changed();
+                    changed |= ui
+                        .add_enabled(
+                            workspace.settings.random_suffix_enabled,
+                            egui::DragValue::new(&mut workspace.settings.random_suffix_count)
+                                .range(1..=32)
+                                .speed(1),
+                        )
+                        .changed();
+                    unit(ui, "个");
+                });
+                ui.end_row();
             });
         if changed {
             workspace.updated_at = clock::now_rfc3339();

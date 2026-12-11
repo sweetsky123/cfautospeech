@@ -27,6 +27,8 @@ pub struct SettingsInput {
     pub interval_ms: u32,
     pub enter_delay_ms: u32,
     pub typing_interval_ms: u32,
+    pub random_suffix_enabled: bool,
+    pub random_suffix_count: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -119,6 +121,7 @@ fn run(
         events,
         ctx,
         rng: Rng(seed | 1),
+        last_suffix: String::new(),
     };
     // Give the hotkey modifiers time to be released before the first
     // synthetic keystroke, otherwise the hotkey's Ctrl-up can cancel a
@@ -149,6 +152,7 @@ struct Runner {
     events: Sender<SenderEvent>,
     ctx: egui::Context,
     rng: Rng,
+    last_suffix: String,
 }
 
 #[derive(Clone, Copy)]
@@ -246,6 +250,8 @@ impl Runner {
                 input.settings.enter_delay_ms,
                 input.settings.typing_interval_ms,
                 input.text_input_mode,
+                input.settings.random_suffix_enabled,
+                input.settings.random_suffix_count,
             )? {
                 SendOutcome::Sent => {}
                 SendOutcome::Stopped => return Ok(FinishReason::Stopped),
@@ -314,6 +320,8 @@ impl Runner {
                     latest.settings.enter_delay_ms,
                     latest.settings.typing_interval_ms,
                     latest.text_input_mode,
+                    latest.settings.random_suffix_enabled,
+                    latest.settings.random_suffix_count,
                 )? {
                     SendOutcome::Sent => {}
                     SendOutcome::Stopped => return Ok(FinishReason::Stopped),
@@ -353,12 +361,19 @@ impl Runner {
 
     fn send_one(
         &mut self,
-        text: &str,
+        raw_text: &str,
         cursor: &CursorInput,
         enter_delay_ms: u32,
         typing_interval_ms: u32,
         text_input_mode: TextInputMode,
+        random_suffix_enabled: bool,
+        random_suffix_count: u32,
     ) -> Result<SendOutcome, String> {
+        let text = if random_suffix_enabled && random_suffix_count > 0 {
+            self.append_random_suffix(raw_text, random_suffix_count)
+        } else {
+            raw_text.to_owned()
+        };
         if cursor.use_saved_position {
             if let Some(position) = cursor.saved_position {
                 self.move_to(position)?;
@@ -373,7 +388,7 @@ impl Runner {
         match text_input_mode {
             TextInputMode::Keyboard => {
                 if typing_interval_ms == 0 {
-                    self.enigo.text(text).map_err(|error| {
+                    self.enigo.text(&text).map_err(|error| {
                         tracing::error!(error = %error, "text_input_failed");
                         "键盘输入失败".to_owned()
                     })?;
@@ -395,7 +410,7 @@ impl Runner {
                     }
                 }
             }
-            TextInputMode::Clipboard => match self.paste_text(text)? {
+            TextInputMode::Clipboard => match self.paste_text(&text)? {
                 SendOutcome::Sent => {}
                 SendOutcome::Stopped => return Ok(SendOutcome::Stopped),
                 SendOutcome::Corner => return Ok(SendOutcome::Corner),
@@ -431,6 +446,31 @@ impl Runner {
             }
         }
         Ok(SendOutcome::Sent)
+    }
+
+    fn append_random_suffix(&mut self, text: &str, count: u32) -> String {
+        let count = count.min(32) as usize;
+        let mut suffix = String::with_capacity(count);
+        for _ in 0..12 {
+            suffix.clear();
+            let mut pool = RANDOM_SUFFIX_CHARS.to_vec();
+            for _ in 0..count {
+                if pool.is_empty() {
+                    pool.extend_from_slice(&RANDOM_SUFFIX_CHARS);
+                }
+                let index = self.rng.below(pool.len());
+                suffix.push(pool.swap_remove(index));
+            }
+            if suffix != self.last_suffix {
+                break;
+            }
+        }
+        self.last_suffix = suffix.clone();
+        tracing::debug!(suffix = %suffix, "random_suffix_appended");
+        let mut result = String::with_capacity(text.len() + suffix.len());
+        result.push_str(text);
+        result.push_str(&suffix);
+        result
     }
 
     fn paste_text(&mut self, text: &str) -> Result<SendOutcome, String> {
@@ -613,6 +653,10 @@ fn next_number_after(
         .position(|message| message.enabled)
         .map(|index| index + 1)
 }
+
+const RANDOM_SUFFIX_CHARS: [char; 14] = [
+    '%', '#', '@', '!', '$', '&', '*', '?', '+', '=', '-', '_', '~', '^',
+];
 
 struct Rng(u64);
 
