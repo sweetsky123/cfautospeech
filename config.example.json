@@ -36,6 +36,8 @@
         "interval_ms": 2000,
         "enter_delay_ms": 200,
         "typing_interval_ms": 20,
+        "start_delay_ms": 0,
+        "loop_delay_ms": 0,
         "random_suffix_enabled": false,
         "random_suffix_count": 3
       },

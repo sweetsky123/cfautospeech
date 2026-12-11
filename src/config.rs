@@ -125,6 +125,10 @@ pub struct WorkspaceSettingsFile {
     #[serde(default)]
     pub typing_interval_ms: u32,
     #[serde(default)]
+    pub start_delay_ms: u32,
+    #[serde(default)]
+    pub loop_delay_ms: u32,
+    #[serde(default)]
     pub random_suffix_enabled: bool,
     #[serde(default = "default_random_suffix_count")]
     pub random_suffix_count: u32,
@@ -138,6 +142,8 @@ impl Default for WorkspaceSettingsFile {
             interval_ms: 2000,
             enter_delay_ms: 200,
             typing_interval_ms: 0,
+            start_delay_ms: 0,
+            loop_delay_ms: 0,
             random_suffix_enabled: false,
             random_suffix_count: 3,
         }
@@ -205,6 +211,8 @@ impl From<WorkspaceSettingsFile> for WorkspaceSettings {
             interval_ms: file.interval_ms,
             enter_delay_ms: file.enter_delay_ms,
             typing_interval_ms: file.typing_interval_ms,
+            start_delay_ms: file.start_delay_ms,
+            loop_delay_ms: file.loop_delay_ms,
             random_suffix_enabled: file.random_suffix_enabled,
             random_suffix_count: file.random_suffix_count,
         }
@@ -261,6 +269,8 @@ impl From<&WorkspaceSettings> for WorkspaceSettingsFile {
             interval_ms: settings.interval_ms,
             enter_delay_ms: settings.enter_delay_ms,
             typing_interval_ms: settings.typing_interval_ms,
+            start_delay_ms: settings.start_delay_ms,
+            loop_delay_ms: settings.loop_delay_ms,
             random_suffix_enabled: settings.random_suffix_enabled,
             random_suffix_count: settings.random_suffix_count,
         }
@@ -395,6 +405,8 @@ fn sanitize(mut config: ConfigFile) -> ConfigFile {
         workspace.settings.interval_ms = workspace.settings.interval_ms.min(60000);
         workspace.settings.enter_delay_ms = workspace.settings.enter_delay_ms.min(60000);
         workspace.settings.typing_interval_ms = workspace.settings.typing_interval_ms.min(5000);
+        workspace.settings.start_delay_ms = workspace.settings.start_delay_ms.min(60000);
+        workspace.settings.loop_delay_ms = workspace.settings.loop_delay_ms.min(60000);
         workspace.settings.random_suffix_count = workspace.settings.random_suffix_count.min(32);
         for message in &mut workspace.messages {
             message.text = model::truncate_text(std::mem::take(&mut message.text));

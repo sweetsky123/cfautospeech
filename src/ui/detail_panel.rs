@@ -81,11 +81,37 @@ fn workspace_section(ui: &mut egui::Ui, app: &mut App) {
                 });
                 ui.end_row();
 
+                label(ui, "启动延迟");
+                ui.horizontal(|ui| {
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut workspace.settings.start_delay_ms)
+                                .range(0..=60000)
+                                .speed(10),
+                        )
+                        .changed();
+                    unit(ui, "ms");
+                });
+                ui.end_row();
+
                 label(ui, "发送间隔");
                 ui.horizontal(|ui| {
                     changed |= ui
                         .add(
                             egui::DragValue::new(&mut workspace.settings.interval_ms)
+                                .range(0..=60000)
+                                .speed(10),
+                        )
+                        .changed();
+                    unit(ui, "ms");
+                });
+                ui.end_row();
+
+                label(ui, "循环间隔");
+                ui.horizontal(|ui| {
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut workspace.settings.loop_delay_ms)
                                 .range(0..=60000)
                                 .speed(10),
                         )

@@ -905,6 +905,8 @@ fn build_sender_input(
             interval_ms: workspace.settings.interval_ms,
             enter_delay_ms: workspace.settings.enter_delay_ms,
             typing_interval_ms: workspace.settings.typing_interval_ms,
+            start_delay_ms: workspace.settings.start_delay_ms,
+            loop_delay_ms: workspace.settings.loop_delay_ms,
             random_suffix_enabled: workspace.settings.random_suffix_enabled,
             random_suffix_count: workspace.settings.random_suffix_count,
         },

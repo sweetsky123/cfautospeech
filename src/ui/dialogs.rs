@@ -64,17 +64,75 @@ fn show_text(ctx: &egui::Context, app: &mut App, target: TextTarget, mut value: 
                     .color(theme::TEXT_PRIMARY),
             );
             ui.add_space(8.0);
-            let edit = if multiline {
-                ui.add(
-                    egui::TextEdit::multiline(&mut value)
-                        .desired_rows(4)
-                        .desired_width(f32::INFINITY),
-                )
+            let output = if multiline {
+                egui::TextEdit::multiline(&mut value)
+                    .desired_rows(4)
+                    .desired_width(f32::INFINITY)
+                    .show(ui)
             } else {
-                ui.add(egui::TextEdit::singleline(&mut value).desired_width(f32::INFINITY))
+                egui::TextEdit::singleline(&mut value)
+                    .desired_width(f32::INFINITY)
+                    .show(ui)
             };
-            if edit.changed() && value.chars().count() > limit {
+            let edit = output.response;
+            let mut state = output.state;
+            let mut request_focus = false;
+            edit.context_menu(|ui| {
+                let selection = state.cursor.char_range();
+                let has_selection = selection.is_some_and(|range| !range.is_empty());
+                if ui
+                    .add_enabled(has_selection, egui::Button::new("剪切"))
+                    .clicked()
+                {
+                    if let Some(selected) = selected_text(&value, selection) {
+                        ui.ctx().copy_text(selected);
+                        let cursor = replace_text_range(&mut value, selection, "");
+                        state
+                            .cursor
+                            .set_char_range(Some(egui::text::CCursorRange::one(cursor)));
+                        request_focus = true;
+                    }
+                    ui.close();
+                }
+                if ui
+                    .add_enabled(has_selection, egui::Button::new("复制"))
+                    .clicked()
+                {
+                    if let Some(selected) = selected_text(&value, selection) {
+                        ui.ctx().copy_text(selected);
+                    }
+                    ui.close();
+                }
+                if ui.button("粘贴").clicked() {
+                    if let Some(clipboard) = read_clipboard_text() {
+                        let cursor = replace_text_range(&mut value, selection, &clipboard);
+                        state
+                            .cursor
+                            .set_char_range(Some(egui::text::CCursorRange::one(cursor)));
+                        request_focus = true;
+                    }
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button("全选").clicked() {
+                    state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::select_all_str(&value)));
+                    request_focus = true;
+                    ui.close();
+                }
+            });
+            if value.chars().count() > limit {
                 value = value.chars().take(limit).collect();
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::one(
+                        egui::text::CCursor::new(limit),
+                    )));
+            }
+            state.store(ui.ctx(), edit.id);
+            if request_focus {
+                edit.request_focus();
             }
             if multiline {
                 ui.label(
@@ -416,6 +474,43 @@ fn title(target: TextTarget) -> &'static str {
         TextTarget::NewMessage => "新建消息",
         TextTarget::EditMessage { .. } => "编辑消息",
     }
+}
+
+fn selected_text(value: &str, range: Option<egui::text::CCursorRange>) -> Option<String> {
+    let range = range?;
+    let chars = range.as_sorted_char_range();
+    let start = chars.start.0;
+    let end = chars.end.0;
+    if start >= end {
+        return None;
+    }
+    Some(value.chars().skip(start).take(end - start).collect())
+}
+
+fn replace_text_range(
+    value: &mut String,
+    range: Option<egui::text::CCursorRange>,
+    insert: &str,
+) -> egui::text::CCursor {
+    let chars: Vec<char> = value.chars().collect();
+    let length = chars.len();
+    let (start, end) = range
+        .map(|range| {
+            let chars = range.as_sorted_char_range();
+            (chars.start.0.min(length), chars.end.0.min(length))
+        })
+        .unwrap_or((length, length));
+    let mut result = String::with_capacity(value.len() + insert.len());
+    result.extend(chars[..start].iter());
+    result.push_str(insert);
+    result.extend(chars[end..].iter());
+    *value = result;
+    egui::text::CCursor::new(start + insert.chars().count())
+}
+
+fn read_clipboard_text() -> Option<String> {
+    let mut clipboard = arboard::Clipboard::new().ok()?;
+    clipboard.get_text().ok()
 }
 
 fn dialog_frame() -> egui::Frame {

@@ -27,6 +27,8 @@ pub struct SettingsInput {
     pub interval_ms: u32,
     pub enter_delay_ms: u32,
     pub typing_interval_ms: u32,
+    pub start_delay_ms: u32,
+    pub loop_delay_ms: u32,
     pub random_suffix_enabled: bool,
     pub random_suffix_count: u32,
 }
@@ -127,6 +129,28 @@ fn run(
     // synthetic keystroke, otherwise the hotkey's Ctrl-up can cancel a
     // clipboard paste.
     let _ = runner.wait(Duration::from_millis(200));
+    let start_delay = runner.input().settings.start_delay_ms;
+    if start_delay > 0 {
+        match runner.wait(Duration::from_millis(u64::from(start_delay))) {
+            WaitOutcome::Elapsed => {}
+            WaitOutcome::Stopped => {
+                let _ = runner.events.send(SenderEvent::Finished {
+                    reason: FinishReason::Stopped,
+                    message: None,
+                });
+                runner.ctx.request_repaint();
+                return;
+            }
+            WaitOutcome::Corner => {
+                let _ = runner.events.send(SenderEvent::Finished {
+                    reason: FinishReason::CornerStop,
+                    message: None,
+                });
+                runner.ctx.request_repaint();
+                return;
+            }
+        }
+    }
     let mode = runner.input().settings.send_mode;
     let result = match mode {
         SendMode::Sequential => runner.sequential(),
@@ -234,6 +258,14 @@ impl Runner {
                     self.emit(SenderEvent::RoundCompleted);
                     if !input.settings.loop_continuously {
                         return Ok(FinishReason::Completed);
+                    }
+                    let loop_delay = self.input().settings.loop_delay_ms;
+                    if loop_delay > 0 {
+                        match self.wait(Duration::from_millis(u64::from(loop_delay))) {
+                            WaitOutcome::Elapsed => {}
+                            WaitOutcome::Stopped => return Ok(FinishReason::Stopped),
+                            WaitOutcome::Corner => return Ok(FinishReason::CornerStop),
+                        }
                     }
                     match input.messages.iter().position(|message| message.enabled) {
                         Some(index) => index,
@@ -355,6 +387,14 @@ impl Runner {
             previous_last = last_sent.or(previous_last);
             if !self.input().settings.loop_continuously {
                 return Ok(FinishReason::Completed);
+            }
+            let loop_delay = self.input().settings.loop_delay_ms;
+            if loop_delay > 0 {
+                match self.wait(Duration::from_millis(u64::from(loop_delay))) {
+                    WaitOutcome::Elapsed => {}
+                    WaitOutcome::Stopped => return Ok(FinishReason::Stopped),
+                    WaitOutcome::Corner => return Ok(FinishReason::CornerStop),
+                }
             }
         }
     }
