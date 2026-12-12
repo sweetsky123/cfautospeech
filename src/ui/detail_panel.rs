@@ -83,13 +83,13 @@ fn workspace_section(ui: &mut egui::Ui, app: &mut App) {
 
                 label(ui, "启动延迟");
                 ui.horizontal(|ui| {
-                    changed |= ui
-                        .add(
-                            egui::DragValue::new(&mut workspace.settings.start_delay_ms)
-                                .range(0..=60000)
-                                .speed(10),
-                        )
-                        .changed();
+                    let response = ui.add(
+                        egui::DragValue::new(&mut workspace.settings.start_delay_ms)
+                            .range(0..=60000)
+                            .speed(10),
+                    );
+                    changed |= response.changed();
+                    response.on_hover_text("启动后等待多久再发送第一条消息");
                     unit(ui, "ms");
                 });
                 ui.end_row();
@@ -109,13 +109,13 @@ fn workspace_section(ui: &mut egui::Ui, app: &mut App) {
 
                 label(ui, "循环间隔");
                 ui.horizontal(|ui| {
-                    changed |= ui
-                        .add(
-                            egui::DragValue::new(&mut workspace.settings.loop_delay_ms)
-                                .range(0..=60000)
-                                .speed(10),
-                        )
-                        .changed();
+                    let response = ui.add(
+                        egui::DragValue::new(&mut workspace.settings.loop_delay_ms)
+                            .range(0..=60000)
+                            .speed(10),
+                    );
+                    changed |= response.changed();
+                    response.on_hover_text("一轮消息全部发送完成后，等待多久再开始下一轮");
                     unit(ui, "ms");
                 });
                 ui.end_row();
